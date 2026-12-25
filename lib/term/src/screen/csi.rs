@@ -134,9 +134,12 @@ impl Screen {
 			// CHT.
 			(None, [], b'I') => {
 				if let Some(n) = Self::one(csi) {
-					// Every tab moves at least a column until the last one.
-					for _ in 0..(n as usize).clamp(1, self.cols) {
+					for _ in 0..n.max(1) {
 						self.tab(false);
+						// Further tabs stay in the last column.
+						if self.cursor.col + 1 == self.cols {
+							break;
+						}
 					}
 				}
 			},
