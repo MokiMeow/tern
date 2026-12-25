@@ -53,7 +53,10 @@ impl Dec<'_, '_> {
 			return Err(Fail::new(at, format!("a length of {n} is too short")));
 		}
 		let n = n as usize;
-		if n > limit.saturating_sub(at + skip) {
+		let Some(room) = limit.checked_sub(at + skip) else {
+			return Err(Fail::eof(limit));
+		};
+		if n > room {
 			return Err(Fail::new(at, format!("a length of {n} runs past the end")));
 		}
 		Ok(n)
@@ -162,8 +165,7 @@ impl Dec<'_, '_> {
 			},
 			0x05 => {
 				let n = self.len(at, limit, 0, 5)?;
-				// An empty value may still be cut off before its subtype.
-				let subtype = self.take(at + 4, 1, limit)?[0];
+				let subtype = self.b[at + 4];
 				let data = &self.b[at + 5..at + 5 + n];
 				let value = if subtype == 4 && n == 16 {
 					other("UUID", uuid(data))
