@@ -216,6 +216,8 @@ pub fn lens_seed(surface: &stencil_term::surface::Surface) -> Option<tern_plugin
 #[cfg(native)]
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
 #[cfg(native)]
+pub(crate) use window::markdown::render as render_markdown_fence;
+#[cfg(native)]
 pub use window::{
 	Window, editor_hover, files_button, focused_block, git_entry, load, locale_changed,
 	notification_action, override_command, palette_commands, poll, reload, reload_one,

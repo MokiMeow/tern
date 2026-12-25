@@ -92,7 +92,9 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 		(NodeType::Image, Attrs::Image(img)) => (kind, Kind::Image, image_source(img)),
 		(NodeType::CodeBlock, attrs) if !unit || ed.editor.view().is_unit(pos) => {
 			let text = node.text_content();
-			if !attrs.language().is_some_and(|lang| is_figure(lang, &text)) {
+			if !ed.editor.view().is_unit(pos)
+				&& !attrs.language().is_some_and(|lang| is_figure(lang, &text))
+			{
 				return None;
 			}
 			(kind, Kind::Figure, text)
@@ -155,9 +157,12 @@ fn labels_of(kind: Kind, node: &Node) -> (&'static str, &'static str) {
 			Some(l) => match Drawing::of(l, &node.text_content()) {
 				Some(Drawing::Math) => ("markdown_block.math", "markdown_source.math_source"),
 				Some(Drawing::Tikz) => ("markdown_block.tikz", "markdown_source.tikz_source"),
-				None => ("markdown_block.model", "markdown_source.model_source"),
+				None if stencil_markdown_view::is_embed(l) => {
+					("markdown_block.model", "markdown_source.model_source")
+				},
+				None => ("markdown_block.code", "markdown_block.code"),
 			},
-			None => ("markdown_block.model", "markdown_source.model_source"),
+			None => ("markdown_block.code", "markdown_block.code"),
 		},
 	}
 }

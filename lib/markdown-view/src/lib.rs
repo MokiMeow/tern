@@ -157,6 +157,7 @@ use std::{
 mod drawing;
 mod embed;
 mod estimate;
+mod fence_renderers;
 mod figure;
 mod thinking;
 
@@ -187,6 +188,7 @@ use stencil_ui::{
 pub use self::{
 	drawing::Drawing,
 	embed::{Embed, EmbedFence, is_embed, register_embed},
+	fence_renderers::{FenceRender, FenceRenderers},
 };
 
 /// Markdown views beyond the theme's `.md` prose skin: math, h5/h6, breaks,
@@ -1560,6 +1562,7 @@ enum LocalText {
 	Source {
 		label:  NodeId,
 		figure: NodeId,
+		word:   Word,
 	},
 	SvgLabel,
 	TikzLabel,
@@ -1627,10 +1630,14 @@ fn update_local_text(doc: &mut Document, node: NodeId) {
 		Some(&LocalText::Open { label, word }) => {
 			show_word(doc, node, label, word, &stencil_i18n::tr!("controls.open"));
 		},
-		Some(&LocalText::Source { label, figure }) => {
+		Some(&LocalText::Source { label, figure, word }) => {
 			let title = source_title(doc.has_class(figure, "source"));
-			doc.set_text(label, &stencil_i18n::tr!("controls.source"));
-			doc.set_attr(node, "title", title);
+			if word == Word::Tip {
+				show_word(doc, node, label, word, &title);
+			} else {
+				doc.set_text(label, &stencil_i18n::tr!("controls.source"));
+				doc.set_attr(node, "title", title);
+			}
 		},
 		Some(LocalText::SvgLabel) => {
 			doc.set_attr(node, "aria-label", stencil_i18n::tr!("figure.svg"))
@@ -3985,9 +3992,26 @@ impl<'b> Builder<'b> {
 	/// it, a restyle) shows its drawing. Copy hands `source` to
 	/// [`Hooks::on_copy`].
 	pub fn figure_tools(&mut self, fig: NodeId, head: NodeId, lang: &str, source: &str) {
-		if !self.hooks.sources {
-			return;
+		if self.hooks.sources {
+			self.source_tools(fig, head, lang, source, None);
 		}
+	}
+
+	/// Builds the shared controls. A host figure can copy the whole fence
+	/// instead of the payload shown by the Source toggle.
+	fn source_tools(
+		&mut self,
+		fig: NodeId,
+		head: NodeId,
+		lang: &str,
+		source: &str,
+		fence: Option<String>,
+	) {
+		let word = if fence.is_some() {
+			Word::Tip
+		} else {
+			Word::Both
+		};
 		let button = Button::default()
 			.icon(Some(Icon::Code))
 			.sm(true)
@@ -3998,12 +4022,19 @@ impl<'b> Builder<'b> {
 		let toggle = button.mount_into(self.doc, toggle_root);
 		self.doc.add_class(toggle.root, "mfig-source");
 		set_local_text(self.doc, toggle.root, LocalText::Source {
-			label:  toggle.label,
+			label: toggle.label,
 			figure: fig,
+			word,
 		});
 		let lang = lang.to_ascii_lowercase();
-		let source: Arc<str> = Arc::from(source.strip_suffix('\n').unwrap_or(source));
-		let copy = self.copy_button(head, Word::Both, Arc::clone(&source), 0..source.len());
+		let source: Arc<str> = Arc::from(if fence.is_some() {
+			source
+		} else {
+			source.strip_suffix('\n').unwrap_or(source)
+		});
+		let copy = fence.map_or_else(|| Arc::clone(&source), Arc::<str>::from);
+		let len = copy.len();
+		let copy = self.copy_button(head, word, copy, 0..len);
 		self.doc.add_class(copy.root, "mfig-copy");
 		self
 			.doc
@@ -4035,7 +4066,7 @@ impl<'b> Builder<'b> {
 				doc.toggle_class(fig, "source", on);
 				doc.toggle_class(toggle.root, "on", on);
 				doc.set_attr(toggle.root, "aria-pressed", if on { "true" } else { "false" });
-				doc.set_attr(toggle.root, "title", source_title(on));
+				update_local_text(doc, toggle.root);
 			});
 	}
 

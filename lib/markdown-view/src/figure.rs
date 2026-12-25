@@ -22,6 +22,37 @@ use stencil_diagram_view::figure::{self, Fence as FigureFence, Phase};
 use super::*;
 
 impl Builder<'_> {
+	/// Draws a host renderer's self-contained SVG inline. Source shows the
+	/// original payload; Copy emits the Markdown fence, not the drawing.
+	/// Invalid SVG leaves no figure so the caller can show its code block.
+	pub fn rendered_fence(
+		&mut self,
+		parent: NodeId,
+		render: &crate::FenceRender,
+		fence: impl FnOnce() -> String,
+	) -> Option<NodeId> {
+		let svg = render.svg()?;
+		let fig = self.el(parent, Tag::Figure, &["mfig", "sfig"]);
+		let head = self.el(fig, Tag::Div, &["mfig-head"]);
+		let body = self.el(fig, Tag::Div, &["mfig-body", "sfig-body"]);
+		let image = self.el(body, Tag::Svg, &[]);
+		if figure::attach_source(self.doc, image, svg).is_err() {
+			self.doc.remove(fig);
+			return None;
+		}
+		self.doc.set_attr(body, "role", "img");
+		self.doc.set_attr(
+			body,
+			"aria-label",
+			figure::label(svg).unwrap_or_else(|| render.language.to_string()),
+		);
+		self.icon(head, Icon::Image, &[]);
+		let kind = self.el(head, Tag::Span, &["mfig-kind"]);
+		self.text(kind, &render.language);
+		self.source_tools(fig, head, &render.language, &render.source, Some(fence()));
+		Some(fig)
+	}
+
 	/// Draws SVG fence `source` (`closed` once its fence ended), the source
 	/// map's block `index`.
 	pub fn svg(&mut self, parent: NodeId, index: Option<u32>, source: &str, closed: bool) -> NodeId {

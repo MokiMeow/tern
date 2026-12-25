@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Installed plugins can render named code fences in Markdown files as inline figures without replacing the editable Markdown
+
 ## 1.0.4
 
 ### Added

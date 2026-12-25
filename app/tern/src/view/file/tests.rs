@@ -73,6 +73,118 @@ fn markdown_images_resolve_against_the_file() {
 	assert_eq!(asset_path(&outside, "~/a.png"), crate::session::home_dir().join("a.png"));
 }
 
+#[test]
+fn markdown_plugin_fences_render_refresh_and_fall_back_to_source() {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+	fn nodes(ui: &stencil_ui::Document, node: NodeId, class: &str, out: &mut Vec<NodeId>) {
+		if ui.has_class(node, class) {
+			out.push(node);
+		}
+		for &child in ui.children(node) {
+			nodes(ui, child, class, out);
+		}
+	}
+	let nodes_in = |app: &Tern, block, class| {
+		let root = super::views::file_handle(app, block).unwrap().root();
+		let mut out = Vec::new();
+		nodes(&app.ui, root, class, &mut out);
+		out
+	};
+	let labels_in = |app: &Tern, block| {
+		nodes_in(app, block, "sfig-body")
+			.into_iter()
+			.filter_map(|node| {
+				app.ui
+					.attr(node, "aria-label")
+					.and_then(|a| a.text())
+					.map(|a| a.into_owned())
+			})
+			.collect::<Vec<_>>()
+	};
+	let tick = |app: &mut Tern| {
+		crate::view::stage::tick(app);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+		app.ui.update(0.0);
+	};
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let plugin = tempfile::tempdir().unwrap();
+	let script = r#"
+		assert(not pcall(tern.markdown.fence, "bad//name", function() end))
+		tern.markdown.fence("chart/slow", function() while true do end end)
+		tern.markdown.fence("chart/v2", function(source)
+			if source == "callback error" then error(source) end
+			if source == "invalid svg" then return "<svg>" end
+			if source == "large svg" then return string.rep("x", 131073) end
+			local n = tonumber(source)
+			if not n then return nil end
+			return `<svg viewBox="0 0 30 20" aria-label="Chart {n}"><rect width="{n}" height="20"/></svg>`
+		end)
+	"#;
+	let text = concat!(
+		"```chart/slow\ntimeout\n```\n\n",
+		"```chart/v2\n15\n```\n\n",
+		"```chart/v2\ncallback error\n```\n\n",
+		"```chart/v2\ninvalid svg\n```\n\n",
+		"```chart/v2\nlarge svg\n```\n\n",
+		"```chart/v2\nreturn 17\n```\n\n",
+		"```Chart/v2\n18\n```\n\n",
+		"```chart/v3\n19\n```\n",
+	);
+	let file = file_in(dir.path(), "chart.md", text);
+	let block = open(&mut app, Open::new(file.clone(), Where::Beside)).unwrap();
+	until(&mut app, "the Markdown file loads", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|d| d.load == Load::Ready)
+	});
+	crate::plugins::load_entry(&mut app, plugin.path(), "chart", script);
+	for _ in 0..10 {
+		tick(&mut app);
+	}
+	assert_eq!(labels_in(&app, block), ["Chart 15"]);
+	let root = super::views::file_handle(&app, block).unwrap().root();
+	let shown = app.ui.text_content(root);
+	for fallback in
+		["callback error", "invalid svg", "large svg", "return 17", "18", "19", "timeout"]
+	{
+		assert!(shown.contains(fallback), "{fallback} was lost instead of showing the source");
+	}
+	assert_eq!(std::fs::read_to_string(&file.path).unwrap(), text);
+	let body = nodes_in(&app, block, "sfig-body")[0];
+	let rect = app.ui.rect_now(body).raw();
+	let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+	app.ui
+		.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.ui
+		.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	tick(&mut app);
+	let input = nodes_in(&app, block, "mde-src-in")[0];
+	app.ui.select_input(input);
+	app.ui.handle_input(InputEvent::Text("25".into()));
+	tick(&mut app);
+	super::saves::save(&mut app, block);
+	let saved = text.replacen("\n15\n", "\n25\n", 1);
+	until(&mut app, "save keeps the edited Markdown fence", |_| {
+		std::fs::read_to_string(&file.path).is_ok_and(|text| text == saved)
+	});
+
+	let reloaded = script.replace("Chart {n}", "Reloaded {n}");
+	crate::plugins::load_entry(&mut app, plugin.path(), "chart", &reloaded);
+	for _ in 0..10 {
+		tick(&mut app);
+	}
+	assert_eq!(labels_in(&app, block), ["Reloaded 25"]);
+
+	crate::plugins::load_entry(&mut app, plugin.path(), "chart", "");
+	tick(&mut app);
+	assert!(labels_in(&app, block).is_empty());
+	assert!(app.ui.text_content(root).contains("25"));
+}
+
 /// A rendered Markdown file draws its images from disk through the file
 /// hub (relative, absolute, `file://`, `data:`), a wide one scaled to the
 /// column keeping its ratio, and a missing one as a chip with its alt text.

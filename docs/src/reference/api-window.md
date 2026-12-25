@@ -96,7 +96,8 @@ have ordinary plugin API capabilities.
 
 Every registering member (`tern.command`, `tern.bind`, `tern.override`,
 `tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.git.*`,
-`tern.css`, `tern.on`, `tern.carly.export`, `tern.carly.context`) may be
+`tern.css`, `tern.on`, `tern.carly.export`, `tern.carly.context`,
+`tern.markdown.fence`) may be
 called while the entry loads or later, from any handler. Registrations made
 during a call take effect when the call returns: the palette rows, the
 keymap's plugin layer, the Files pane's and git blocks' entries and the
@@ -105,6 +106,49 @@ all with the VM and runs the entry again.
 
 Plugins are ordered by id. "Plugin order" below means that order, and within
 one plugin, registration order.
+
+## `tern.markdown.fence`
+
+```luau
+tern.markdown.fence("example.chart/v2", function(source: string): string?
+    local value = tonumber(source)
+    if not value or value < 0 or value > 100 then return nil end
+    return `<svg viewBox="0 0 100 16" aria-label="Value: {value}">`
+        .. `<rect width="{value}" height="16" fill="currentColor"/></svg>`
+end)
+```
+
+Registers a renderer in the installed plugin's **window half**. Matching is
+case-sensitive. Use an identifier starting with an ASCII letter or digit;
+letters, digits, `.`, `_` and `-` can follow, and `/` separates segments
+that follow the same rules. Tern matches the first word of the info string;
+the identifier is limited to 128 bytes and a plugin can register 64 identifiers.
+Registering the same name again replaces it within that plugin. Built-in
+figures take precedence; among plugins, the first plugin id wins.
+
+Rendered Markdown files, including read-only file previews, show the figure
+inline. **Source** shows the payload and **Copy** copies the Markdown fence.
+In an editable file, click the figure or press Enter with it selected to
+edit the payload in place, or switch the file to Source to edit the whole
+fence. The renderer never replaces the document text. Changing the content
+or reloading the owning plugin redraws the block. Disabling or removing the
+plugin restores plain code if no other plugin claims the identifier.
+
+Supported wherever native window plugins run (macOS, Windows, Linux, iOS
+and Android), including files opened from a paired host. Not available to
+host halves, browser clients, or chat and terminal Markdown. Tern only
+passes the payload as a string to an already installed, enabled plugin.
+It never evaluates payloads or installs packages named in documents.
+Treat input as untrusted data: do not evaluate it or use it to initiate
+file, process or network operations.
+
+Return a self-contained SVG with a usable `viewBox` or size. It is drawn
+by Tern's native SVG renderer, not a web view. `aria-label` names the figure
+for assistive technology. No script, HTML, or interactive web content is
+executed. Input over 64 KiB, output over 128 KiB, invalid SVG, a callback
+error or `nil` leaves the code visible. Callbacks run outside layout and
+paint, at most once per file-view frame, under the [4 ms formatter
+budget](../concepts/runtime.md#budgets); keep them pure and synchronous.
 
 ## Pane and tab ids
 

@@ -3099,6 +3099,11 @@ declare tern: {
 		--- Carly VM only: canvas action handler; return true to suppress the quoted fallback turn.
 		on_canvas: (fn: (ev: CanvasAction, cx: WindowCx) -> boolean?) -> (),
 	},
+	--- Window only: native figures in rendered Markdown files.
+	markdown: {
+		--- Registers an exact fence identifier. Return self-contained SVG, or nil to show code.
+		fence: (language: string, render: (source: string) -> string?) -> (),
+	},
 	--- Which half of the plugin this VM runs.
 	context: Context,
 	--- The loaded plugin.

@@ -58,6 +58,7 @@ use crate::{
 };
 
 pub mod carly;
+pub(super) mod markdown;
 mod mounts;
 mod secrets;
 mod tools;
@@ -184,6 +185,8 @@ struct Contributions {
 	/// The plugins' buttons and menu items on built-in panes (shared with
 	/// [`with`]'s placeholder).
 	buttons:       Rc<Buttons>,
+	/// Markdown fence registrations in plugin order.
+	markdown:      Rc<[Rc<str>]>,
 	/// Which chrome formatters exist.
 	formatters:    Formatters,
 	/// `tern.chrome.program_icon` choices, the first plugin's for a key
@@ -328,6 +331,8 @@ struct Handlers {
 	funcs:         Vec<Function>,
 	/// `tern.override`: command id, handler.
 	overrides:     Vec<(String, Function)>,
+	/// `tern.markdown.fence` renderers.
+	markdown:      Vec<markdown::Renderer>,
 	/// `tern.route.open` handlers.
 	open:          Vec<Function>,
 	/// `tern.route.link` handlers.
@@ -701,6 +706,7 @@ impl Window {
 		self.contrib = Contributions::default();
 		let (mut keys, mut commands) = (PluginKeys::default(), Vec::new());
 		let mut buttons = Buttons::default();
+		let mut markdown = Vec::new();
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
@@ -725,6 +731,11 @@ impl Window {
 				icon:   b.icon.clone(),
 			};
 			buttons.files.extend(h.files.iter().map(button));
+			markdown.extend(
+				h.markdown
+					.iter()
+					.map(|renderer| Rc::clone(&renderer.language)),
+			);
 			for (all, own) in buttons.git.iter_mut().zip(&h.git) {
 				all.extend(own.iter().map(button));
 			}
@@ -753,6 +764,7 @@ impl Window {
 		self.contrib.keys = Rc::new(keys);
 		self.contrib.commands = commands.into();
 		self.contrib.buttons = Rc::new(buttons);
+		self.contrib.markdown = markdown.into();
 		self.registry.version += 1;
 		self.chrome.forget();
 	}
@@ -854,6 +866,7 @@ fn install(
 	wake: stencil_thread::Wake,
 ) -> mlua::Result<()> {
 	carly::install(vm, handlers)?;
+	markdown::install(vm, handlers)?;
 	secrets::install(vm)?;
 	tools::install(vm)?;
 	let lua = vm.lua();
@@ -1728,6 +1741,12 @@ fn settle(app: &mut Tern) {
 		}
 	}
 	// The stand-in of a call in progress ([`with`]) has none to give.
+	if app.plugins.registry.live {
+		stencil_markdown_view::FenceRenderers::publish(
+			&mut app.ui,
+			Rc::clone(&app.plugins.contrib.markdown),
+		);
+	}
 	if app.plugins.registry.live && app.session.plugin.icons != app.plugins.contrib.program_icons {
 		app.session
 			.set_plugin_icons(app.plugins.contrib.program_icons.clone());
@@ -3021,6 +3040,10 @@ pub fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) 
 		..Window::default()
 	};
 	app.plugins.rebuild();
+	stencil_markdown_view::FenceRenderers::publish(
+		&mut app.ui,
+		Rc::clone(&app.plugins.contrib.markdown),
+	);
 }
 
 /// The strings in global table `name` of `app`'s only window plugin.

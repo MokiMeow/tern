@@ -911,6 +911,13 @@
 			box-shadow: inset 0 0 0 2px var(--accent);
 		}
 	}
+	.mfig-kind {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	/* A figure's Source toggle (.mfig-source, pressed: .source on the figure) shows the fence's
 	   code (.mfig-src) in place of its drawing */
 	.mfig-src {

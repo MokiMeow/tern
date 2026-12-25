@@ -1,0 +1,6 @@
+ready
+file open plugin-fences.md tab
+shot file-md-plugin-fence-source
+plugins load app/tern/goldens/fixtures/plugin-markdown-fence
+expect-node ".sfig-body[aria-label='Three sensor readings: 28, 61, 84']"
+shot file-md-plugin-fence

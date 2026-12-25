@@ -54,10 +54,10 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_highlight::{Fill, Grammar, Job, Token};
 use stencil_icons::Icon;
 use stencil_markdown::edit::{
-	Attrs, Image, Node, NodeType,
+	Attrs, Image, Node, NodeType, source,
 	view::{DocView, Highlight, NodeView, NodeViews},
 };
-use stencil_markdown_view::{Builder, Drawing, Hooks, is_embed};
+use stencil_markdown_view::{Builder, Drawing, FenceRender, FenceRenderers, Hooks, is_embed};
 use stencil_thread::Wake;
 use stencil_ui::{Document, NodeId, Tag, text::FontSystem};
 
@@ -84,6 +84,9 @@ enum Drawn {
 		/// Drawn as its code block (no figure).
 		code: bool,
 	},
+	/// A host fence shows editable code until its renderer returns a valid
+	/// drawing.
+	HostFence { node: Node, render: Rc<FenceRender>, attempted: bool, code: bool },
 	/// A code block or front matter in the view's own DOM.
 	Code,
 	/// An HTML block drawn as README HTML, of this source.
@@ -349,6 +352,8 @@ pub struct KitViews {
 	/// What the views drew, by element (code blocks: those the view drew
 	/// itself, decorated).
 	drawn:   HashMap<NodeId, Drawn>,
+	/// The last host fence catalog and result revisions examined by `tick`.
+	fences:  (u64, u64),
 	/// Code highlighting.
 	code:    Highlighter,
 	/// The builder's code highlight cache (unused: no code block is built).
@@ -378,6 +383,7 @@ impl KitViews {
 				started: false,
 			},
 			drawn:   HashMap::default(),
+			fences:  (0, 0),
 			fills:   Vec::new(),
 			details: HashMap::default(),
 			folds:   false,
@@ -414,7 +420,7 @@ impl KitViews {
 			fences: false,
 			..hooks.clone()
 		};
-		KitNodeViews { kit: self, hooks }
+		KitNodeViews { kit: self, hooks, again: None }
 	}
 
 	/// Per frame: lands image decodes (uploading rasters) and code
@@ -427,7 +433,12 @@ impl KitViews {
 		let (code_busy, landed) = self.code.land();
 		let srcs = self.assets.borrow_mut().take_landed();
 		let started = std::mem::take(&mut self.code.started);
-		if srcs.is_empty() && landed.is_empty() && !started {
+		let fences = ui.state::<FenceRenderers>(ui.root());
+		let revision = fences.map_or_default(FenceRenderers::revision);
+		let catalog = revision.0 != self.fences.0;
+		let results = revision.1 != self.fences.1;
+		self.fences = revision;
+		if srcs.is_empty() && landed.is_empty() && !started && !catalog && !results {
 			return images_busy || code_busy;
 		}
 		let doc = view.doc().clone();
@@ -438,15 +449,27 @@ impl KitViews {
 			if !shown.contains(dom) {
 				return false;
 			}
+			if let Drawn::HostFence { render, attempted, .. } = drawn {
+				let retired = catalog
+					&& fences
+						.and_then(|f| f.language(&render.language))
+						.is_none_or(|lang| !Rc::ptr_eq(lang, &render.language));
+				if (retired || (results && !*attempted && render.svg().is_some()))
+					&& let Some(pos) = view.node_from_dom(shown, dom)
+				{
+					redraw.push((pos, (!retired).then(|| Rc::clone(render))));
+					return true;
+				}
+			}
 			match drawn {
 				Drawn::Image(img) => {
 					if srcs.contains(img.src.as_str())
 						&& let Some(pos) = view.node_from_dom(shown, dom)
 					{
-						redraw.push(pos);
+						redraw.push((pos, None));
 					}
 				},
-				Drawn::Code | Drawn::Fence { code: true, .. } => {
+				Drawn::Code | Drawn::Fence { code: true, .. } | Drawn::HostFence { code: true, .. } => {
 					let node = view
 						.node_from_dom(shown, dom)
 						.and_then(|pos| Some((pos, doc.node_at(pos)?)));
@@ -455,8 +478,18 @@ impl KitViews {
 					{
 						let k = key(&lang, &code_text(&node));
 						live.insert(k);
-						if landed.contains(&k) {
-							redraw.push(pos);
+						let new_renderer = catalog
+							&& matches!(drawn, Drawn::Code)
+							&& node
+								.attrs()
+								.language()
+								.is_some_and(|lang| fences.is_some_and(|f| f.language(lang).is_some()));
+						if new_renderer || landed.contains(&k) {
+							let keep = match drawn {
+								Drawn::HostFence { render, .. } => Some(Rc::clone(render)),
+								_ => None,
+							};
+							redraw.push((pos, keep));
 						}
 					}
 				},
@@ -465,10 +498,10 @@ impl KitViews {
 					if srcs.iter().any(|src| text.contains(src.as_str()))
 						&& let Some(pos) = view.node_from_dom(shown, dom)
 					{
-						redraw.push(pos);
+						redraw.push((pos, None));
 					}
 				},
-				Drawn::Math(_) | Drawn::Fence { .. } => {},
+				Drawn::Math(_) | Drawn::Fence { .. } | Drawn::HostFence { .. } => {},
 			}
 			true
 		});
@@ -476,7 +509,8 @@ impl KitViews {
 		self.code.blocks.retain(|k, _| live.contains(k));
 		self.folds |= !redraw.is_empty();
 		let mut views = self.views(hooks);
-		for pos in redraw {
+		for (pos, render) in redraw {
+			views.again = render;
 			view.redraw(ui, pos, &mut views);
 		}
 		images_busy || code_busy
@@ -510,6 +544,8 @@ pub struct KitNodeViews<'a> {
 	/// The builder's hooks: the host's for figures, the image hook over
 	/// [`KitViews::asset`]'s images.
 	hooks: Hooks,
+	/// Keeps a request through a redraw of the same block.
+	again: Option<Rc<FenceRender>>,
 }
 
 impl KitNodeViews<'_> {
@@ -527,6 +563,55 @@ impl KitNodeViews<'_> {
 		ui.detach(el);
 		ui.remove(holder);
 		el
+	}
+
+	/// Uses a host result for this block, or submits it and shows code until it
+	/// lands.
+	fn host_fence(&mut self, ui: &mut Document, node: &Node, lang: &str) -> Option<NodeView> {
+		let renderers = ui.state::<FenceRenderers>(ui.root())?;
+		renderers.language(lang)?;
+		let text = code_text(node);
+		let render = match self.again.take() {
+			Some(render) if &*render.language == lang && *render.source == *text => render,
+			_ => {
+				let render = renderers.request(lang, &text)?;
+				ui.wake_at(ui.now);
+				render
+			},
+		};
+		let attempted = render.svg().is_some();
+		let view = if attempted {
+			let holder = ui.create(Tag::Div);
+			let hooks = Hooks {
+				on_copy: Some(Rc::new(|ui, source| ui.copy(source.to_owned()))),
+				..self.hooks.clone()
+			};
+			let dom =
+				Builder::new(ui, &hooks, &mut self.kit.fills).rendered_fence(holder, &render, || {
+					let mut fence = String::new();
+					source::write_blocks(
+						std::slice::from_ref(node),
+						&source::Style::default(),
+						&mut fence,
+					);
+					fence
+				});
+			if let Some(dom) = dom {
+				ui.detach(dom);
+			}
+			ui.remove(holder);
+			dom.map(|dom| NodeView { dom, content_dom: None })
+		} else {
+			None
+		}
+		.unwrap_or_else(|| code_block(ui, lang));
+		self.kit.drawn.insert(view.dom, Drawn::HostFence {
+			node: node.clone(),
+			render,
+			attempted,
+			code: view.content_dom.is_some(),
+		});
+		Some(view)
 	}
 
 	/// Code block `node` of figure language `lang`: its figure, or its code
@@ -644,8 +729,10 @@ impl NodeViews for KitNodeViews<'_> {
 				Drawn::Image(Arc::clone(img)),
 			),
 			(NodeType::CodeBlock, _) => {
-				let (figure, lang) = figure_of(node)?;
-				return Some(self.fence(ui, node, figure, lang));
+				if let Some((figure, lang)) = figure_of(node) {
+					return Some(self.fence(ui, node, figure, lang));
+				}
+				return self.host_fence(ui, node, node.attrs().language()?);
 			},
 			(NodeType::HtmlBlock, _) => return self.markup(ui, node),
 			_ => return None,
@@ -661,6 +748,7 @@ impl NodeViews for KitNodeViews<'_> {
 			(Some(Drawn::Fence { lang, text, .. }), _) => {
 				node.attrs().language() == Some(&**lang) && code_text(node) == **text
 			},
+			(Some(Drawn::HostFence { node: old, .. }), _) => old == node,
 			(Some(Drawn::Html(text)), _) => {
 				node.kind() == NodeType::HtmlBlock && code_text(node) == **text
 			},

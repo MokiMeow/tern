@@ -19,6 +19,10 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 			frames |= handle.tick(&mut app.ui, now, window);
 		}
 	}
+	#[cfg(native)]
+	{
+		frames |= crate::plugins::render_markdown_fence(app);
+	}
 	if first_changes(app, visible) {
 		// The widget bar names the caret's new line.
 		app.render();
