@@ -214,9 +214,11 @@ pub(super) use code_host::{peek, selection_changed, stage};
 pub(super) use content::open_text;
 #[cfg(native)]
 pub(super) use content::read_content;
-pub use content::{bar_name, clock_due, disk_caught_up, focused, load, settled, text};
 #[cfg(desktop)]
-pub(crate) use content::{document_edit, document_pane, document_saved, document_snapshot};
+pub(crate) use content::{
+	Passage, document_edit, document_pane, document_replace, document_saved, document_snapshot,
+};
+pub use content::{bar_name, clock_due, disk_caught_up, focused, load, settled, text};
 pub use context_menu::menu;
 use context_menu::*;
 pub(super) use context_menu::{groups, open_with_menu, send_item};

@@ -62,7 +62,7 @@ mod write;
 
 pub use self::{
 	decor::{WikiLink, code_swatch, code_swatch_of, severity, swatches, wikilinks},
-	parse::{OPTIONS, Parsed, parse},
+	parse::{FrontMatter, OPTIONS, Parsed, front_matter, parse},
 	plain::write_slice_plain,
 	style::Style,
 	sync::{Source, TextEdit},

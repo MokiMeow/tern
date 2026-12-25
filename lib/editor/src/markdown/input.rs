@@ -317,6 +317,11 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	if keeps || in_field(ui, ev.target) {
 		return;
 	}
+	if stencil_code::keys::opens_menu(&press) {
+		menu_at_caret(ui, root);
+		ev.prevent();
+		return;
+	}
 	if let Some(chord) = ui
 		.context::<EditorPolicy>(root)
 		.and_then(|p| (p.markdown_chord)(ui, root, &press))
@@ -469,21 +474,53 @@ fn press(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) -> bool {
 	});
 	for did in &mut out {
 		if let Did::Menu(pos) = *did {
-			let at = MarkdownHandle::from_root(root).with_view(ui, |ui, ed| MenuContext::Text {
-				selection: !ed.editor.state().selection.empty(),
-				target:    link_target(ui, target),
-				read_only: !ed.editor.editable(),
-				block:     ed.chrome.clipboard.menu.block.is_some(),
-				diagram:   ed.chrome.clipboard.menu.diagram.is_some(),
-			});
-			if let Some(at) = at {
-				ui.emit(root, EditorAction::Menu { x: pos.x, y: pos.y, at });
-			}
+			let target = link_target(ui, target);
+			emit_menu(ui, root, pos, target);
 			*did = Did::Nothing;
 		}
 	}
 	report(ui, root, out);
 	took == Some(true)
+}
+
+/// Asks the host for the context menu at viewport `pos`, on what the chrome
+/// noted there (`Clipboard::menu`) and link `target`.
+fn emit_menu(ui: &mut stencil_ui::Document, root: NodeId, pos: Vec2, target: Option<OpenTarget>) {
+	let at = MarkdownHandle::from_root(root).with_view(ui, |_, ed| MenuContext::Text {
+		selection: !ed.editor.state().selection.empty(),
+		target,
+		read_only: !ed.editor.editable(),
+		block: ed.chrome.clipboard.menu.block.is_some(),
+		diagram: ed.chrome.clipboard.menu.diagram.is_some(),
+	});
+	if let Some(at) = at {
+		ui.emit(root, EditorAction::Menu { x: pos.x, y: pos.y, at });
+	}
+}
+
+/// Opens the context menu at the caret or the selected block (⇧F10, the
+/// menu key).
+fn menu_at_caret(ui: &mut stencil_ui::Document, root: NodeId) {
+	let pos = with(ui, root, |ed, ui, _| {
+		let sel = ed.editor.state().selection;
+		let at = if sel.is_node() {
+			sel.from()
+		} else {
+			sel.head()
+		};
+		ed.chrome.clipboard.menu = chrome::clipboard::menu_in(ed, None, at);
+		let area = ui.rect_now(ed.root).raw();
+		let point = ed
+			.editor
+			.node_selection_rect(ui)
+			.or_else(|| ed.editor.coords_at_pos(ui, sel.head(), 1))
+			.map_or(Vec2::new(area.x, area.y), |r| Vec2::new(r.x, r.y + r.h));
+		// At the view's edge when the caret is scrolled out.
+		Vec2::new(point.x.min(area.x + area.w).max(area.x), point.y.min(area.y + area.h).max(area.y))
+	});
+	if let Some(pos) = pos {
+		emit_menu(ui, root, pos, None);
+	}
 }
 
 /// Pointer moves: a drag extends the selection; otherwise the chrome's

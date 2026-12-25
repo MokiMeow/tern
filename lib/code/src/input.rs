@@ -1668,6 +1668,12 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	{
 		return;
 	}
+	if crate::keys::opens_menu(&press) {
+		menu_at_caret(ui, root);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	// Active snippet session takes Tab / ⇧Tab / Esc (and ⌥Space to cycle
 	// choices) before default indentation or Vim commands.
 	let snippet_active = ui
@@ -1931,6 +1937,35 @@ fn tap(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		.is_some_and(|n| std::mem::take(&mut n.view.input.caught));
 	if !caught && press(ui, root, ev) {
 		ev.prevent();
+	}
+}
+
+/// Opens the context menu at the primary caret, on what the selection holds
+/// (⇧F10, the menu key).
+fn menu_at_caret(ui: &mut stencil_ui::Document, root: NodeId) {
+	let mut menu = None;
+	host::lend(ui, root, |ui, view, doc| {
+		let head = view.sels.primary().head;
+		let area = ui.rect(view.nodes.text).raw();
+		// On the caret's line, for hosts that look at what is under the point;
+		// at the view's edge when the caret is scrolled out.
+		let (x, y) = view
+			.caret_rect(ui, doc)
+			.map_or((area.x, area.y), |r| (r.x, r.y + r.h - 1.0));
+		menu = Some(CodeAction::Menu {
+			x:  x.min(area.x + area.w).max(area.x),
+			y:  y.min(area.y + area.h).max(area.y),
+			at: MenuContext::Text {
+				selection: view.sels.iter().any(|s| !s.is_empty()),
+				target:    link_at(&doc.text, head).map(|(_, t)| t),
+				read_only: doc.read_only(),
+				block:     false,
+				diagram:   false,
+			},
+		});
+	});
+	if let Some(menu) = menu {
+		ui.emit(root, menu);
 	}
 }
 

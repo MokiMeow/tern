@@ -351,6 +351,12 @@ pub fn editor(app: &Tern) -> Option<FileHandle> {
 	Some(app.quicklook.pop.as_ref()?.preview.as_ref()?.handle)
 }
 
+/// The text document in the open read-only preview.
+pub(super) fn document(app: &Tern) -> Option<std::cell::Ref<'_, Document>> {
+	let preview = app.quicklook.pop.as_ref()?.preview.as_ref()?;
+	std::cell::Ref::filter_map(preview.doc.borrow(), Option::as_ref).ok()
+}
+
 /// The file the open peek shows (its assets, a model's materials, resolve
 /// against its folder).
 pub fn file(app: &Tern) -> Option<FileRef> {

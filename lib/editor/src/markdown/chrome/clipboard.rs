@@ -63,6 +63,8 @@ pub(in crate::markdown) struct Clipboard {
 /// What lay under the last context-menu press.
 #[derive(Clone, Debug, Default)]
 pub(in crate::markdown) struct MenuAt {
+	/// The position it opened on.
+	pub at:      usize,
 	/// The block there (a list item, else the top-level block) as
 	/// `(from, to)` positions: the menu's Copy takes it when nothing is
 	/// selected.
@@ -73,9 +75,9 @@ pub(in crate::markdown) struct MenuAt {
 }
 
 /// What lies under the context menu's press at viewport (`x`, `y`)
-/// (document position `pos`): the block (a list item, else the top-level
-/// block) and a mermaid diagram. The innermost node under the point counts
-/// (a figure's point is between blocks), else the position's.
+/// (document position `pos`), as [`menu_in`] reads it: the innermost node
+/// under the point counts (a figure's point is between blocks), else the
+/// position's.
 pub(in crate::markdown) fn menu_at(
 	ed: &MarkdownEditor,
 	ui: &mut UiDoc,
@@ -83,13 +85,24 @@ pub(in crate::markdown) fn menu_at(
 	y: f32,
 	pos: usize,
 ) -> MenuAt {
-	let doc = &ed.editor.state().doc;
 	let inside = ed
 		.editor
 		.view()
 		.pos_at_coords(ui, x, y)
-		.and_then(|at| at.inside)
-		.and_then(|p| Some((p, doc.node_at(p)?)));
+		.and_then(|at| at.inside);
+	menu_in(ed, inside, pos)
+}
+
+/// What a context menu on the node at position `inside`, else on position
+/// `pos`, is about: the block (a list item, else the top-level block) and a
+/// mermaid diagram.
+pub(in crate::markdown) fn menu_in(
+	ed: &MarkdownEditor,
+	inside: Option<usize>,
+	pos: usize,
+) -> MenuAt {
+	let doc = &ed.editor.state().doc;
+	let inside = inside.and_then(|p| Some((p, doc.node_at(p)?)));
 	let (at, under) = if let Some((p, node)) = inside {
 		(p, Some(node))
 	} else {
@@ -113,7 +126,7 @@ pub(in crate::markdown) fn menu_at(
 				.find(is_mermaid)
 		})
 		.map(|n| n.text_content());
-	MenuAt { block: block.filter(|(from, to)| from < to), diagram }
+	MenuAt { at, block: block.filter(|(from, to)| from < to), diagram }
 }
 
 /// The context menu's Copy Image (`source` false) or Copy Mermaid Source

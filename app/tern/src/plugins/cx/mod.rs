@@ -207,6 +207,7 @@ fn space<'scope>(
 	scope: &'scope Scope<'scope, '_>,
 	app: &Shared<'static>,
 	caller: &Rc<Caller>,
+	#[cfg(desktop)] replacement: &std::cell::OnceCell<Rc<RefCell<Option<docs::Replacement>>>>,
 ) -> mlua::Result<AnyUserData> {
 	let app = Rc::clone(app);
 	let caller = Rc::clone(caller);
@@ -220,7 +221,11 @@ fn space<'scope>(
 		#[cfg(desktop)]
 		"whiteboard" => expiring(lua, scope, whiteboard::WhiteboardCx { app, caller }),
 		#[cfg(desktop)]
-		"docs" => expiring(lua, scope, docs::DocsCx { app, caller }),
+		"docs" => expiring(lua, scope, docs::DocsCx {
+			app,
+			caller,
+			replacement: Rc::clone(replacement.get_or_init(Rc::default)),
+		}),
 		#[cfg(desktop)]
 		"lsp" => expiring(lua, scope, lsp::LspCx { app, caller }),
 		#[cfg(desktop)]
@@ -258,13 +263,17 @@ pub fn scoped<R>(
 	tern_plugins::vm::Vm::set_process_env(lua, WINDOW_KEY_ENV, app.session.window_key());
 	let lent = Lent::new(app);
 	let app = &lent.shared;
-	lua.scope(|scope| {
+	#[cfg(desktop)]
+	let replacement = std::cell::OnceCell::new();
+	let result = lua.scope(|scope| {
 		// A timer or a line of subprocess output often doesn't use any of the
 		// namespaces at all: they are built on first use. The factory and
 		// everything it creates expire with this same scope.
 		let spaces = scope.create_function_mut({
 			let app = Rc::clone(app);
 			let caller = Rc::clone(&caller);
+			#[cfg(desktop)]
+			let replacement = &replacement;
 			let mut built = Vec::<(&'static str, AnyUserData)>::new();
 			move |lua, key: LuaString| {
 				let key = key.to_str()?;
@@ -274,7 +283,15 @@ pub fn scoped<R>(
 				let Some(spec) = SPACES.iter().find(|s| s.name == &*key) else {
 					return Ok(None);
 				};
-				let value = space(lua, spec.name, scope, &app, &caller)?;
+				let value = space(
+					lua,
+					spec.name,
+					scope,
+					&app,
+					&caller,
+					#[cfg(desktop)]
+					replacement,
+				)?;
 				built.push((spec.name, value.clone()));
 				Ok(Some(value))
 			}
@@ -285,7 +302,17 @@ pub fn scoped<R>(
 		let result = f(cx);
 		lua.set_named_registry_value("tern.window.cx", previous)?;
 		result
-	})
+	})?;
+	#[cfg(desktop)]
+	if let Some(replacement) = replacement
+		.into_inner()
+		.and_then(|pending| pending.borrow_mut().take())
+	{
+		let mut app = borrow(app)?;
+		file::document_replace(&mut app, &replacement.passage, replacement.text)
+			.map_err(mlua::Error::runtime)?;
+	}
+	Ok(result)
 }
 
 /// The current scoped window, never a context saved by plugin code.

@@ -204,6 +204,54 @@ pub fn document_edit(
 	Ok(())
 }
 
+/// Source captured from a file block's document, to put other text in its
+/// place later ([`document_replace`]).
+#[cfg(desktop)]
+pub struct Passage {
+	/// The file block.
+	pub pane:     u64,
+	/// The document's host (its name).
+	pub host:     String,
+	/// The document's path on it.
+	pub path:     String,
+	/// The text version it was captured from.
+	pub revision: u64,
+	/// Where it is, in bytes.
+	pub range:    std::ops::Range<usize>,
+	/// What it reads.
+	pub text:     String,
+}
+
+/// Puts `text` in place of `was` as one undo step.
+///
+/// # Errors
+/// When the block closed or shows another document, the document changed
+/// since `was` was captured, or it is read-only. Nothing changes then.
+#[cfg(desktop)]
+pub fn document_replace(app: &mut Tern, was: &Passage, text: String) -> Result<(), String> {
+	let doc = app
+		.files
+		.doc_of_block(was.pane)
+		.ok_or("document was closed")?;
+	let host = app.session.host(doc.file.host);
+	let current = doc.text.as_ref().ok_or("document is not text")?.borrow();
+	let rope = &current.text;
+	let std::ops::Range { start, end } = was.range;
+	let matches = host.is_some_and(|h| h.name == was.host)
+		&& doc.file.path == Path::new(&was.path)
+		&& current.version == was.revision
+		&& start <= end
+		&& rope.is_char_boundary(start)
+		&& rope.is_char_boundary(end)
+		&& rope.text(start..end) == was.text;
+	if !matches {
+		return Err(String::from("the document changed since the selection was made; select again"));
+	}
+	let changes = ChangeSet::replace(rope.len(), start..end, text);
+	drop(current);
+	document_edit(app, was.pane, was.revision, changes)
+}
+
 /// Completes a document save only once its hub confirms it, or reports failure.
 #[cfg(desktop)]
 pub fn document_saved(app: &Tern, id: u64) -> Result<bool, String> {

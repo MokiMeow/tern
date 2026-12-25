@@ -1,6 +1,7 @@
 //! Desktop text and Markdown operations shared by plugins and Carly.
 
 use std::{
+	cell::RefCell,
 	io::Write,
 	path::{Path, PathBuf},
 	rc::Rc,
@@ -16,17 +17,31 @@ use serde_json::{Value, json};
 use stencil_textbuf::{ChangeSet, Rope};
 
 use super::{Caller, Shared, borrow, lua_id};
-use crate::view::{
-	Tern,
-	file::{self, FileRef, Open},
+use crate::{
+	plugins::ops::app_id,
+	view::{
+		Tern,
+		file::{self, FileRef, Open, Passage},
+	},
 };
 
 /// The scoped document context.
 pub(super) struct DocsCx<'a> {
 	/// The scoped window.
-	pub(super) app:    Shared<'a>,
+	pub(super) app:         Shared<'a>,
 	/// Identity for layout undo grouping when opening documents.
-	pub(super) caller: Rc<Caller>,
+	pub(super) caller:      Rc<Caller>,
+	/// The replacement to commit if this call succeeds.
+	pub(super) replacement: Rc<RefCell<Option<Replacement>>>,
+}
+
+/// One atomic Markdown selection replacement, pending until its callback
+/// returns.
+pub(super) struct Replacement {
+	/// The captured document and range.
+	pub(super) passage: Passage,
+	/// Its replacement source.
+	pub(super) text:    String,
 }
 
 #[derive(Clone)]
@@ -176,6 +191,25 @@ impl UserData for DocsCx<'_> {
 			};
 			let mut app = borrow(&cx.app)?;
 			start(lua, &mut app, &path, Operation::Edit(edit))
+		});
+		methods.add_method("replace", |_, cx, (sel, text): (Table, String)| {
+			let pane = sel
+				.get::<Option<i64>>("pane")?
+				.ok_or_else(|| mlua::Error::runtime("a preview is read-only"))?;
+			let passage = Passage {
+				pane:     app_id(pane),
+				host:     sel.get("host")?,
+				path:     sel.get("path")?,
+				revision: sel.get("revision")?,
+				range:    sel.get("from")?..sel.get("to")?,
+				text:     sel.get("text")?,
+			};
+			let mut pending = cx.replacement.borrow_mut();
+			if pending.is_some() {
+				return Err(mlua::Error::runtime("only one selection replacement per callback"));
+			}
+			*pending = Some(Replacement { passage, text });
+			Ok(())
 		});
 		methods.add_method("save", |lua, cx, path: String| {
 			let mut app = borrow(&cx.app)?;

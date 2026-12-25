@@ -95,6 +95,19 @@ use stencil_ui::{NodeId, Tag, ui};
 use self::{nodes::KitViews, overlay::Overlay};
 use crate::host::{EditorAction, EditorPolicy, EditorSource, with_state};
 
+/// Whole blocks of a Markdown source, by offsets in them
+/// ([`MarkdownEditor::menu_blocks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuBlocks {
+	/// An offset in the first block.
+	pub first: usize,
+	/// An offset in the last.
+	pub last:  usize,
+	/// How many blocks hold them (0: they are top-level blocks). `None`: the
+	/// innermost block a menu acts on at `first`.
+	pub depth: Option<usize>,
+}
+
 /// Where the rendered and source views line up across the ⌘E toggle.
 ///
 /// A source offset and its distance from the viewport's top (px). Both views
@@ -506,6 +519,34 @@ impl MarkdownEditor {
 			}
 		}
 		Selection::new(anchor, head)
+	}
+
+	/// The blocks the context menu is about when it is about whole ones: the
+	/// selected blocks, or, with nothing selected, the block it was opened
+	/// on. `None` while only text is selected.
+	pub fn menu_blocks(&self) -> Option<MenuBlocks> {
+		let state = self.editor.state();
+		let sel = state.selection;
+		if let TreeSelection::All { size } = sel {
+			return Some(MenuBlocks {
+				first: self.editor.offset_of(0),
+				last:  self.editor.offset_of(size),
+				depth: Some(0),
+			});
+		}
+		if let Some(range) = chrome::handle::picked(&state.doc, sel) {
+			let parent = state.doc.resolve(range.from).node(range.depth).clone();
+			let last = range.to - parent.child(range.end_index - 1).node_size();
+			return Some(MenuBlocks {
+				first: self.editor.offset_of(range.from),
+				last:  self.editor.offset_of(last),
+				depth: Some(range.depth),
+			});
+		}
+		sel.empty().then(|| {
+			let at = self.editor.offset_of(self.chrome.clipboard.menu.at);
+			MenuBlocks { first: at, last: at, depth: None }
+		})
 	}
 
 	/// The source offset of the first byte drawn after position `pos`:

@@ -17,6 +17,7 @@ pub mod cli;
 pub(crate) mod css;
 #[cfg(native)]
 pub(crate) mod cx;
+mod markdown;
 #[cfg(native)]
 pub mod messages;
 pub mod notes;
@@ -218,8 +219,8 @@ pub(crate) use window::carly::install_tasks as install_carly_tasks;
 #[cfg(native)]
 pub use window::{
 	Window, editor_hover, files_button, focused_block, git_entry, load, locale_changed,
-	notification_action, override_command, palette_commands, poll, reload, reload_one,
-	reviews_rendered, route_link, route_open, run_action, set_wake, window_start,
+	markdown_item, notification_action, override_command, palette_commands, poll, reload,
+	reload_one, reviews_rendered, route_link, route_open, run_action, set_wake, window_start,
 };
 #[cfg(all(test, native))]
 pub(crate) use window::{load_entry, plugin_strings, watches_reviews};
@@ -964,8 +965,14 @@ pub fn widget_action(
 	app.session.widget_action(host, plugin, action);
 }
 
+pub use markdown::{
+	BlockType, MarkdownAim, MarkdownBlock, MarkdownInput, MarkdownItem, MarkdownMode,
+	MarkdownSelection, MarkdownWhen, SelectionKind,
+};
+
 /// A button or menu item a plugin added to a built-in pane's own: the Files
-/// pane's header (`tern.files.button`) or the git blocks ([`GitSpot`]).
+/// pane's header (`tern.files.button`), the git blocks ([`GitSpot`]) or a
+/// Markdown file's context menu ([`MarkdownItem`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneButton {
 	/// The plugin's id (`data-plugin` on the button).
@@ -1503,6 +1510,11 @@ impl Window {
 	pub const fn git_entries(&self, _: GitSpot) -> &[PaneButton] {
 		&[]
 	}
+
+	/// The Markdown files' plugin menu items: none.
+	pub const fn markdown_items(&self) -> &[MarkdownItem] {
+		&[]
+	}
 }
 
 /// Loads nothing: the web client runs no Lua.
@@ -1532,6 +1544,12 @@ pub const fn files_button(_: &mut Tern, _: &str, _: &str, _: &FilesInput) -> boo
 /// No git block button or menu item runs here.
 #[cfg(wasm)]
 pub const fn git_entry(_: &mut Tern, _: GitSpot, _: &str, _: &str, _: &GitInput) -> bool {
+	false
+}
+
+/// No Markdown menu item runs here.
+#[cfg(wasm)]
+pub const fn markdown_item(_: &mut Tern, _: &str, _: &str, _: &MarkdownInput) -> bool {
 	false
 }
 

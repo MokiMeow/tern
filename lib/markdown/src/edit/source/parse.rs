@@ -190,21 +190,22 @@ fn empty_paragraph() -> Node {
 		.with_source(Arc::from(""))
 }
 
-/// YAML front matter opening a document.
-pub(super) struct FrontMatter {
+/// YAML front matter opening a document ([`front_matter`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontMatter {
 	/// The YAML between the fence lines.
-	pub(super) body: Range<usize>,
+	pub body: Range<usize>,
 	/// The end of the closing fence line (before its line ending).
-	pub(super) end:  usize,
+	pub end:  usize,
 	/// Where the document after it starts.
-	pub(super) rest: usize,
+	pub rest: usize,
 }
 
 /// The YAML front matter opening `src`: a `---` line, the YAML, a `---` or
 /// `...` line, as Jekyll, Hugo and Obsidian write it (the old editor's
 /// `chunks::front_matter`). Front matter holding a backtick or tilde fence
 /// line is not read as such.
-pub(super) fn front_matter(src: &str) -> Option<FrontMatter> {
+pub fn front_matter(src: &str) -> Option<FrontMatter> {
 	let first = src.find('\n')?;
 	if src[..first].trim_end_matches('\r') != "---" {
 		return None;

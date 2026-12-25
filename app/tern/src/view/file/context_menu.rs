@@ -5,7 +5,10 @@ use tern_icons::Icon;
 use tern_plugins::catalog::{BlockType, Entry};
 
 use super::*;
-use crate::view::{commands::Command, explorer, menus};
+use crate::{
+	plugins::{self, MarkdownAim, MarkdownInput, MarkdownMode, MarkdownSelection},
+	view::{commands::Command, explorer, menus},
+};
 
 /// The file view a content menu of block `id` opened in: the block's own, or
 /// the preview an Explorer block shows.
@@ -20,7 +23,8 @@ fn shown(app: &Tern, id: u64) -> Option<FileHandle> {
 /// `⋯` button and the encoding chip toggle theirs), the block's menu
 /// ([`block_items`]), a folder crumb's ([`folder_items`]), or the content's
 /// context menu: the link under the press, the edit actions that apply
-/// there, the code's, then the file's ([`file_rows`]) and Close.
+/// there, the code's, then the file's ([`file_rows`]), the plugins'
+/// ([`markdown_items`]) and Close.
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	use stencil_editor::{ContextCommand as C, encoding_entries, line_ending_entries};
 
@@ -69,6 +73,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		.map(FileView::mode);
 	// A command acts on the file block in front, which a preview is not.
 	let is_block = file_handle(app, id).is_some();
+	let mut has_markdown_actions = false;
 	let (items, invoker) = match at {
 		MenuContext::More { invoker } => {
 			let entries = file_handle(app, id)
@@ -192,7 +197,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			}
 			// Without a selection, Send to Agent sends the file.
 			let [own, close] = tail(&*app, !*selection);
-			(groups([link, edits, code, own, close]), None)
+			let plugins = markdown_items(app, id, *read_only);
+			has_markdown_actions = !plugins.is_empty();
+			(groups([link, edits, code, own, plugins, close]), None)
 		},
 		MenuContext::Hex { selection } => {
 			let mut edits = Vec::new();
@@ -245,8 +252,81 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			crate::view::menus::toggle_at(app, invoker, x, y, items);
 		},
 		None => {
-			crate::view::menus::open_at(app, x, y, items);
+			menus::open_at(app, x, y, items);
+			app.menus.markdown_actions = has_markdown_actions;
 		},
+	}
+}
+
+/// The plugins' items (`tern.markdown.item`) for what file block `id`'s
+/// content menu is about, when it shows Markdown.
+fn markdown_items(app: &Tern, id: u64, read_only: bool) -> Vec<MenuItem> {
+	let items = app.plugins.markdown_items();
+	if items.is_empty() {
+		return Vec::new();
+	}
+	let Some(input) = markdown_input(app, id, read_only) else {
+		return Vec::new();
+	};
+	let input = Rc::new(input);
+	items
+		.iter()
+		.filter(|item| item.when.admits(&input))
+		.map(|item| {
+			let input = Rc::clone(&input);
+			menus::plugin_item(&item.button, move |app, plugin, id| {
+				plugins::markdown_item(app, plugin, id, &input);
+			})
+		})
+		.collect()
+}
+
+/// What Markdown file block `id`'s content menu is about; `None` where it is
+/// about no text and no block.
+fn markdown_input(app: &Tern, id: u64, read_only: bool) -> Option<MarkdownInput> {
+	let view = file_handle(app, id)?.view(&app.ui)?;
+	let mode = match view.mode() {
+		_ if view.kind() != Kind::Markdown => return None,
+		Mode::Rendered => MarkdownMode::Rendered,
+		Mode::Source => MarkdownMode::Source,
+		_ => return None,
+	};
+	let aim = match view.menu_blocks(&app.ui) {
+		Some(b) => b
+			.depth
+			.map_or(MarkdownAim::At(b.first), |depth| MarkdownAim::Blocks {
+				first: b.first,
+				last: b.last,
+				depth,
+			}),
+		None => {
+			let (selection, _) = view.text_selection(&app.ui)?;
+			if selection.is_empty() {
+				MarkdownAim::At(selection.head)
+			} else {
+				MarkdownAim::Text(selection.start()..selection.end())
+			}
+		},
+	};
+	let input = |pane, file: &FileRef, text: &stencil_code::Document| {
+		Some(MarkdownInput {
+			pane,
+			host: app.session.host(file.host)?.name.clone(),
+			path: file.path.to_string_lossy().into_owned(),
+			revision: text.version,
+			mode,
+			read_only,
+			selection: MarkdownSelection::of(&text.text.text(0..text.text.len()), &aim)?,
+		})
+	};
+	if id == crate::view::quicklook::BLOCK {
+		let file = crate::view::quicklook::file(app)?;
+		let text = crate::view::quicklook::document(app)?;
+		input(None, &file, &text)
+	} else {
+		let doc = app.files.doc_of_block(id)?;
+		let text = doc.text.as_ref()?.borrow();
+		input(Some(id), &doc.file, &text)
 	}
 }
 

@@ -285,6 +285,26 @@ tern.git.line_item({
 	end,
 })
 
+tern.markdown.item({
+	id = "greet",
+	title = "Say hello to blocks",
+	icon = "sparkle",
+	when = { selection = { "block", "blocks" } },
+	run = function(sel, cx)
+		cx:toast("info", `Hello {sel.blocks[1].type}`, sel.blocks[1].language)
+	end,
+})
+
+tern.markdown.item({
+	id = "quote",
+	title = "Quote",
+	icon = "sparkle",
+	when = { editable = true },
+	run = function(sel, cx)
+		cx.docs:replace(sel, "> " .. string.gsub(sel.text, "\n", "\n> "))
+	end,
+})
+
 tern.css("chrome", [[
 #widgetbar .wg-seg[data-plugin="hello"] {
 	background: #f5c542;

@@ -1008,6 +1008,313 @@ fn plugin_keys_leave_a_files_typing_and_its_editors_own_keys_alone() {
 	assert_eq!(press(&mut app, 'z', free), (true, true));
 }
 
+/// The rows of the open menu: not of one fading out, nor of its submenus.
+#[cfg(desktop)]
+fn menu_rows(app: &Tern) -> Vec<NodeId> {
+	let mut rows = app.ui.query_all(".pop .mi").expect("selector");
+	rows.retain(|&row| {
+		app.ui
+			.closest(row, ".pop")
+			.is_some_and(|p| !app.ui.has_class(p, "closing") && app.ui.attr(p, "hidden").is_none())
+	});
+	rows
+}
+
+/// Opens the menu of what has the keys as ⇧F10 does and returns its rows'
+/// labels.
+#[cfg(desktop)]
+fn menu_by_key(app: &mut Tern) -> Vec<String> {
+	crate::view::menus::close(app);
+	app.render();
+	crate::view::stage::focus_grid(app);
+	assert!(menu_rows(app).is_empty(), "no menu is open");
+	press_key(app, stencil_ui::Key::F(10), true);
+	menu_rows(app)
+		.into_iter()
+		.map(|row| app.ui.text_content(row))
+		.collect()
+}
+
+/// Presses `key` (with ⇧ when `shift`) where the focus is.
+#[cfg(desktop)]
+fn press_key(app: &mut Tern, key: stencil_ui::Key, shift: bool) {
+	crate::view::keys::publish(app);
+	app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
+		key,
+		mods: Modifiers { shift, ..Modifiers::default() },
+		repeat: false,
+		physical: Default::default(),
+	});
+	app.drain_deferred();
+	app.render();
+}
+
+/// Clicks the open menu's row `label`.
+#[cfg(desktop)]
+fn choose(app: &mut Tern, label: &str) {
+	let row = menu_rows(app)
+		.into_iter()
+		.find(|&row| app.ui.text_content(row) == label)
+		.expect(label);
+	assert!(app.ui.click(row));
+	app.drain_deferred();
+	app.render();
+}
+
+/// Whether a toast on screen holds `text`.
+#[cfg(desktop)]
+fn toasted(app: &Tern, text: &str) -> bool {
+	app.ui
+		.query_all(".toast")
+		.expect("selector")
+		.into_iter()
+		.any(|t| app.ui.text_content(t).contains(text))
+}
+
+/// A Markdown file `text` shown in `mode`, with a plugin whose items note
+/// what they were given, change it, fail, or change what an earlier one was
+/// given.
+#[cfg(desktop)]
+fn markdown_with_items(dir: &Path, plugin: &Path, text: &str, mode: Mode) -> (Tern, u64) {
+	let (mut app, _) = window_on(&hub(), dir);
+	let file = file_in(dir, "plan.md", text);
+	let block = open(&mut app, Open::new(file, Where::Default)).expect("a block");
+	until(&mut app, "loaded document", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|doc| doc.load == Load::Ready)
+	});
+	app.session.set_file_mode(block, mode);
+	app.render();
+	crate::plugins::load_entry(
+		&mut app,
+		plugin,
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		local held
+		tern.markdown.item({ id = "hear", title = "Hear", run = function(sel, cx)
+			local types = {}
+			for _, b in sel.blocks do
+				table.insert(types, b.type .. (if b.language then ":" .. b.language else ""))
+			end
+			assert(string.sub(sel.path, -7) == "plan.md")
+			assert(#sel.text == sel.to - sel.from)
+			table.insert(heard, table.concat({ sel.mode, sel.kind, sel.text, table.concat(types, ","),
+				tostring(sel.read_only) }, "|"))
+			held = sel
+		end })
+		tern.markdown.item({ id = "map", title = "Validate map",
+			when = { selection = { "block" }, languages = { "map/v2" } },
+			run = function(sel) table.insert(heard, sel.blocks[1].code) end })
+		tern.markdown.item({ id = "shout", title = "Shout", when = { editable = true },
+			run = function(sel, cx) cx.docs:replace(sel, string.upper(sel.text)) end })
+		tern.markdown.item({ id = "late", title = "Late",
+			run = function(_, cx) cx.docs:replace(held, "late") end })
+		tern.markdown.item({ id = "fail", title = "Fail", run = function(sel, cx)
+			cx.docs:replace(sel, "uncommitted")
+			error("no luck")
+		end })
+		assert(not pcall(tern.markdown.item, { id = "bad id", title = "x", run = function() end }))
+		assert(not pcall(tern.markdown.item, { id = "typo", title = "x", when = { types = { "fence" } },
+			run = function() end }))
+	"#,
+	);
+	crate::view::keys::apply(&mut app);
+	app.render();
+	(app, block)
+}
+
+/// Selects `range` of block `id`'s source view.
+#[cfg(desktop)]
+fn select_source(app: &mut Tern, id: u64, range: std::ops::Range<usize>) {
+	use stencil_textbuf::{Selection, Selections};
+
+	code_handle(app, id)
+		.expect("a code view")
+		.with(&mut app.ui, |ui, view, doc| {
+			let picked = Selection::new(range.start, range.end);
+			view.set_selections(ui, doc, Selections::single(picked));
+		})
+		.expect("a code view");
+}
+
+#[cfg(desktop)]
+#[test]
+fn plugin_items_in_markdown_source_hear_edit_and_never_lose_text() {
+	use crate::plugins::plugin_strings;
+
+	let (dir, plugin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+	let source = "# Trip\n\nSome text here.\n\n```map/v2\nlat: 1\n```\n";
+	let (mut app, id) = markdown_with_items(dir.path(), plugin.path(), source, Mode::Source);
+	let at = |part: &str| {
+		let from = source.find(part).expect(part);
+		from..from + part.len()
+	};
+
+	select_source(&mut app, id, at("text"));
+	let rows = menu_by_key(&mut app);
+	let own = rows
+		.iter()
+		.position(|r| r == "Hear")
+		.expect("the plugin's items");
+	assert_eq!(rows[own..own + 4], ["Hear", "Shout", "Late", "Fail"], "no map item over text");
+	assert_eq!(own + 5, rows.len(), "after Tern's own but Close");
+	choose(&mut app, "Hear");
+	assert_eq!(plugin_strings(&app, "heard"), ["source|text|text|paragraph|false"]);
+
+	// One undo step, in place of the selection only.
+	menu_by_key(&mut app);
+	choose(&mut app, "Shout");
+	let shouted = source.replacen("text", "TEXT", 1);
+	assert_eq!(text(&app, id).as_deref(), Some(shouted.as_str()));
+
+	// What "Hear" kept is of the text before that edit.
+	menu_by_key(&mut app);
+	choose(&mut app, "Late");
+	assert_eq!(text(&app, id).as_deref(), Some(shouted.as_str()), "a stale edit is refused");
+	assert!(toasted(&app, "document changed"), "and says so");
+	menu_by_key(&mut app);
+	choose(&mut app, "Fail");
+	assert_eq!(text(&app, id).as_deref(), Some(shouted.as_str()));
+	assert!(toasted(&app, "no luck"));
+
+	let undone = app
+		.files
+		.doc_of_block(id)
+		.and_then(|d| d.text.clone())
+		.expect("text")
+		.borrow_mut()
+		.undo();
+	assert!(undone.is_some());
+	assert_eq!(text(&app, id).as_deref(), Some(source));
+
+	// The caret alone is on its block.
+	select_source(&mut app, id, at("lat").start..at("lat").start);
+	assert!(menu_by_key(&mut app).contains(&String::from("Validate map")));
+	choose(&mut app, "Validate map");
+	assert_eq!(plugin_strings(&app, "heard")[1].trim_end(), "lat: 1");
+
+	// An item chosen after its plugin went does nothing; the next menu has none.
+	menu_by_key(&mut app);
+	crate::plugins::load_entry(&mut app, plugin.path(), "probe", "");
+	assert!(menu_rows(&app).is_empty(), "unloading dismisses the active menu");
+	assert!(!menu_by_key(&mut app).contains(&String::from("Hear")));
+}
+
+#[cfg(desktop)]
+#[test]
+fn plugin_items_in_rendered_markdown_take_whole_blocks_and_respect_read_only() {
+	use stencil_ui::Key;
+
+	use crate::plugins::plugin_strings;
+
+	let (dir, plugin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+	let source = "# Trip\n\nSome **bold** text.\n\n- one\n- two\n\n```map/v2\nlat: 1\n```\n";
+	let (mut app, id) = markdown_with_items(dir.path(), plugin.path(), source, Mode::Rendered);
+	let goto = |app: &mut Tern, part: &str| {
+		let at = source.find(part).expect(part);
+		let md = file_handle(app, id)
+			.and_then(|h| h.view(&app.ui))
+			.and_then(FileView::markdown)
+			.expect("a rendered view");
+		md.with(&mut app.ui, |ui, ed, doc| ed.goto(ui, doc.expect("text"), at));
+		app.render();
+		crate::view::stage::focus_grid(app);
+	};
+	let hear = |app: &mut Tern| {
+		menu_by_key(app);
+		choose(app, "Hear");
+		plugin_strings(app, "heard").pop().expect("heard")
+	};
+
+	goto(&mut app, "bold");
+	assert_eq!(hear(&mut app), "rendered|block|Some **bold** text.|paragraph|false");
+	goto(&mut app, "two");
+	assert_eq!(hear(&mut app), "rendered|block|- two|list_item|false");
+	goto(&mut app, "lat");
+	assert_eq!(hear(&mut app), "rendered|block|```map/v2\nlat: 1\n```|code:map/v2|false");
+
+	// The platform's Escape command selects the block, then ⇧↓ extends it.
+	goto(&mut app, "Trip");
+	app.ui
+		.handle_input(stencil_ui::InputEvent::Command(stencil_ui::EditCommand::Cancel));
+	app.drain_deferred();
+	press_key(&mut app, Key::Down, true);
+	assert_eq!(
+		hear(&mut app),
+		"rendered|blocks|# Trip\n\nSome **bold** text.|heading,paragraph|false"
+	);
+	menu_by_key(&mut app);
+	choose(&mut app, "Shout");
+	let shouted =
+		source.replacen("# Trip\n\nSome **bold** text.", "# TRIP\n\nSOME **BOLD** TEXT.", 1);
+	assert_eq!(text(&app, id).as_deref(), Some(shouted.as_str()));
+
+	// Read-only: items that edit are left out, and an edit is refused.
+	let doc = app
+		.files
+		.doc_of_block(id)
+		.and_then(|d| d.text.clone())
+		.expect("text");
+	doc.borrow_mut().meta.read_only = Some(String::from("locked"));
+	app.session.set_file_mode(id, Mode::Source);
+	app.render();
+	select_source(&mut app, id, 0..6);
+	let rows = menu_by_key(&mut app);
+	assert!(rows.contains(&String::from("Hear")) && !rows.contains(&String::from("Shout")));
+	assert!(hear(&mut app).ends_with("|true"));
+	menu_by_key(&mut app);
+	choose(&mut app, "Late");
+	assert_eq!(text(&app, id).as_deref(), Some(shouted.as_str()));
+	assert!(toasted(&app, "locked"));
+}
+
+#[cfg(desktop)]
+#[test]
+fn markdown_quick_look_offers_read_only_actions() {
+	use stencil_code::OpenTarget;
+	use stencil_ui::{Code, Key, gfx::Rect};
+
+	use crate::{plugins::plugin_strings, view::quicklook};
+
+	let (dir, plugin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+	let source = "# Preview\n\nThis should not change.\n";
+	let (mut app, id) = markdown_with_items(dir.path(), plugin.path(), source, Mode::Rendered);
+	let target = OpenTarget::Path {
+		path:     String::from("plan.md"),
+		line:     None,
+		col:      None,
+		fragment: None,
+	};
+	assert!(quicklook::open(&mut app, id, &target, Rect::new(220.0, 120.0, 60.0, 20.0)));
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while quicklook::document(&app).is_none() {
+		assert!(Instant::now() < deadline, "the preview never loaded");
+		poll(&mut app);
+		quicklook::tick(&mut app, true);
+		app.render();
+		thread::sleep(Duration::from_millis(5));
+	}
+	let editor = quicklook::editor(&app)
+		.and_then(|editor| editor.view(&app.ui))
+		.and_then(FileView::markdown)
+		.expect("a rendered preview");
+	editor.focus(&mut app.ui);
+	press_key(&mut app, Key::Other(Code::ContextMenu), false);
+	let rows = menu_rows(&app);
+	let has = |label| rows.iter().any(|&row| app.ui.text_content(row) == label);
+	assert!(has("Hear") && !has("Shout"));
+	choose(&mut app, "Hear");
+	assert_eq!(plugin_strings(&app, "heard"), ["rendered|block|# Preview|heading|true"]);
+	editor.focus(&mut app.ui);
+	press_key(&mut app, Key::F(10), true);
+	choose(&mut app, "Late");
+	assert!(toasted(&app, "preview is read-only"));
+	assert_eq!(text(&app, id).as_deref(), Some(source));
+}
+
 #[test]
 fn language_server_follows_the_focused_source_not_its_neighbours() {
 	use lsp::{Status, focused_server};

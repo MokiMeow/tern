@@ -988,6 +988,100 @@ tern.git.line_item({
 })
 ```
 
+## `tern.markdown`
+
+```lua
+tern.markdown.item: (def: MarkdownItemDef) -> ()
+
+type MarkdownItemDef = {
+	id: string,
+	title: string,
+	icon: string?,
+	when: MarkdownWhen?,
+	run: (selection: MarkdownSelection, cx: WindowCx) -> (),
+}
+
+type MarkdownWhen = {
+	selection: { "text" | "block" | "blocks" }?,
+	types: { MarkdownBlockType }?,
+	languages: { string }?,
+	mode: { "rendered" | "source" }?,
+	editable: boolean?,
+}
+```
+
+Adds an item to the context menu of a file block or Quick Look preview showing
+Markdown, rendered or source ([Chrome and Styling](../guides/chrome.md#markdown-menu-items)). Every
+plugin's items show after Tern's own, before Close, in plugin order. `id`,
+`title` and `icon` are as for [`tern.files.button`](#ternfilesbutton). The menu
+opens on a secondary press, and at the caret on ⇧F10 or the menu key.
+
+Every `when` field given must hold, or the item is left out:
+
+| `when` field | Holds when |
+| --- | --- |
+| `selection` | The selection's `kind` is listed |
+| `types` | Every block's `type` is listed |
+| `languages` | Every block has a listed `language`, in any case |
+| `mode` | The view is listed |
+| `editable` | With `true`: the document takes edits |
+
+A click runs `run` with the selection and a fresh `cx`, hook
+`markdown.item <id>`, 50 ms:
+
+| `selection` field | Meaning |
+| --- | --- |
+| `pane` | The file block's pane id, absent in Quick Look |
+| `host`, `path` | The file's host name and its absolute path there |
+| `revision` | The text version the offsets count in |
+| `mode` | `rendered` or `source`: the view the menu opened in |
+| `read_only` | Whether the document refuses edits |
+| `kind` | `block` or `blocks` when it is whole blocks, else `text` |
+| `from`, `to` | Its first byte, from 0, and the byte after its last |
+| `text` | The source there, unsaved changes included |
+| `blocks` | The blocks it is or lies in, in order |
+
+With nothing selected, the selection is the block under the menu: the code
+block, diagram or formula there, else the innermost list item, else the
+top-level block. Selected text that covers whole blocks is those blocks, so an
+item for a paragraph's text usually lists both `text` and `block`. With several
+carets, the last one placed counts.
+
+| Block field | Meaning |
+| --- | --- |
+| `type` | `heading`, `paragraph`, `list`, `list_item`, `quote`, `callout`, `details`, `tabs`, `columns`, `cards`, `steps`, `stats`, `tree`, `pane`, `title`, `code`, `table`, `math`, `mermaid`, `html`, `rule` or `front_matter` |
+| `from`, `to`, `text` | The whole block's range and source, fences and markers included, even when only part of it is selected |
+| `level` | A heading's level, 1 to 6 |
+| `language` | A fence's language: its info string's first word; `yaml` for front matter |
+| `code` | What a `code` or `front_matter` block holds, without its fences |
+
+Raises ``tern.markdown.item: bad id `<id>` (letters, digits, `_` and `-`)``,
+and an error naming the field or value for a `when` it doesn't know.
+Registering an `id` again replaces that item in place; a plugin's items go when
+it unloads. A handler error is toasted like any other hook's.
+
+To change the document, pass the selection to
+[`cx.docs:replace`](#documents-cx), in the handler or in a later callback:
+
+```lua
+tern.markdown.item({
+	id = "format",
+	title = "Format JSON",
+	icon = "sparkle",
+	when = { selection = { "block" }, languages = { "json" }, editable = true },
+	run = function(sel)
+		local block = sel.blocks[1]
+		tern.process.run({ "jq", "." }, { stdin = block.code }, function(result, cx)
+			if result.status == 0 then
+				cx.docs:replace(sel, "```json\n" .. result.stdout .. "```")
+			else
+				cx:toast("error", "Not JSON", result.stderr)
+			end
+		end)
+	end,
+})
+```
+
 ## `tern.css`
 
 ```lua
@@ -1391,6 +1485,12 @@ tern.command({
 Desktop `cx.docs` works at document level, not editor-widget level. `open(path,
 {how?, line?})` returns a pane; `new_note(title, markdown)` creates a session-owned
 note through Tern's seeded-note path, with `# title` followed by the Markdown body.
+
+`replace(selection, text)` puts `text` in place of what a
+[`tern.markdown.item`](#ternmarkdown) handler was given, as one undo step.
+Request at most one replacement per callback. Tern applies it only after the
+callback succeeds. It reports an error without changing the document if the
+block closed, shows another file, changed since the menu opened, or is read-only.
 
 All other methods return awaitables, consumed with `await` in Carly or `:next`
 in plugins:

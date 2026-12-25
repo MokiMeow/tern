@@ -769,10 +769,9 @@ fn plugin_items(
 	let input = Rc::new(input());
 	items.push(MenuItem::separator());
 	items.extend(entries.iter().map(|b| {
-		let icon = tern_surface::icons::named(&b.icon).unwrap_or(Icon::Puzzle);
-		let (plugin, id, input) = (b.plugin.clone(), b.id.clone(), Rc::clone(&input));
-		item(&b.title, icon, move |app| {
-			plugins::git_entry(app, spot, &plugin, &id, &input);
+		let input = Rc::clone(&input);
+		crate::view::menus::plugin_item(b, move |app, plugin, id| {
+			plugins::git_entry(app, spot, plugin, id, &input);
 		})
 	}));
 }

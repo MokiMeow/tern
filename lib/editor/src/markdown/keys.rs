@@ -39,7 +39,8 @@
 //! selects blocks; the handle (`⋮⋮`, hover or the caret's block on touch)
 //! drags a block or opens its menu, `+` adds a block below; a task box
 //! toggles; math, diagrams and HTML open their source on click; the
-//! secondary button opens the context menu.
+//! secondary button opens the context menu there, ⇧F10 or the menu key at
+//! the caret or the selected block ([`stencil_code::keys::opens_menu`]).
 
 use std::{collections::HashMap, sync::LazyLock};
 

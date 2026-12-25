@@ -1,0 +1,23 @@
+# Plugin items in a Markdown file's context menu, opened with Shift+F10: over a word in Source the hello fixture's
+# `tern.markdown.item` "Quote" ends the menu before Close; on a rendered code block "Say hello to blocks" joins it
+# and toasts the block's type and language.
+ready
+plugins fixtures
+file open notes.md tab
+file mode source
+file select 85 90
+key Shift+F10
+wait 300
+shot plugin-markdown-source
+key Escape
+file mode rendered
+file goto 57:1
+key Shift+F10
+wait 300
+shot plugin-markdown-rendered
+key End
+key Up
+key Up
+key Enter
+wait 300
+shot plugin-markdown-toast

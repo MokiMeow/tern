@@ -60,7 +60,7 @@ pub use host::{
 	FileHandle, GitOp, MenuEntry, SaveRequest, VideoFocus, apply_edit, context_command,
 	encoding_entries, line_ending_entries,
 };
-pub use markdown::{MarkdownEditor, MarkdownHandle};
+pub use markdown::{MarkdownEditor, MarkdownHandle, MenuBlocks};
 pub use markup::MarkupView;
 pub use media::{
 	ExternalHandle, ImageFacts, ImageHandle, ImageView, Media, MediaFacts, MediaHandle, MediaView,

@@ -1052,6 +1052,15 @@ impl FileView {
 		self.views.media.ensure_external(ui)
 	}
 
+	/// The whole blocks the shown rendered Markdown's context menu is about
+	/// ([`crate::MarkdownEditor::menu_blocks`]).
+	pub fn menu_blocks(&self, ui: &UiDocument) -> Option<crate::MenuBlocks> {
+		if self.mode != Mode::Rendered {
+			return None;
+		}
+		self.markdown()?.view(ui)?.menu_blocks()
+	}
+
 	/// The block's code view handle, when mounted.
 	pub const fn code(&self) -> Option<CodeHandle> {
 		self.views.code

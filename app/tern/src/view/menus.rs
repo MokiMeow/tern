@@ -37,6 +37,7 @@ use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
 use crate::settings::cloud::MachineSize;
 use crate::{
 	limits::{Limits, Room},
+	plugins::PaneButton,
 	session::{
 		Pane, TabColor,
 		hosts::{LOCAL, host_of},
@@ -54,7 +55,7 @@ const RAM_GIB: [u32; 16] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 1
 #[derive(Clone, Debug, Default)]
 pub struct Menus {
 	/// The open menu.
-	open:    Option<MenuHandle>,
+	open: Option<MenuHandle>,
 	/// Markdown under the pane menu when Copy acts on a whole block.
 	preview: Option<NodeId>,
 	/// The control the open menu was opened from ([`toggle_at`]).
@@ -62,13 +63,15 @@ pub struct Menus {
 	/// The open menu is a secondary press's ([`at_pointer`]): it stands
 	/// over what had the keys.
 	pressed: bool,
+	/// Markdown plugin items are present in the open menu.
+	pub(super) markdown_actions: bool,
 	/// The rename layer, which owns its target and input.
-	rename:  Option<NodeId>,
+	rename: Option<NodeId>,
 	/// Where focus was when the popover opened (outside any popover): the
 	/// rename field returns focus there ([`super::stage::return_focus`]).
-	opener:  Option<NodeId>,
+	opener: Option<NodeId>,
 	/// The open tab menu's limit sliders' values.
-	draft:   Option<Draft>,
+	draft: Option<Draft>,
 }
 
 /// What a tab menu's limit sliders ([`limit_rows`]) moved to, applied when
@@ -363,6 +366,7 @@ pub fn close(app: &mut Tern) -> bool {
 	let mut closed = false;
 	app.menus.invoker = None;
 	app.menus.pressed = false;
+	app.menus.markdown_actions = false;
 	if let Some(menu) = app.menus.open.take() {
 		closed = menu.is_open(&app.ui);
 		menu.close(&mut app.ui);
@@ -411,6 +415,14 @@ pub fn pressed_input(app: &mut Tern) -> bool {
 	app.menus.pressed && app.menus.open.is_some_and(|menu| menu.is_open(&app.ui)) && close(app)
 }
 
+/// Dismisses a Markdown action menu before its plugin handlers are unloaded.
+#[cfg(native)]
+pub(crate) fn close_markdown_actions(app: &mut Tern) {
+	if app.menus.markdown_actions {
+		close(app);
+	}
+}
+
 /// Whether a menu or the rename field is open.
 pub const fn is_open(app: &Tern) -> bool {
 	app.menus.open.is_some() || app.menus.rename.is_some()
@@ -427,6 +439,24 @@ pub(super) fn item(command: Command) -> MenuItem {
 		.lead(command.icon())
 		.sub(keycaps(command))
 		.on_click(move |doc: &mut Document| super::defer(doc, move |app| command.run(app)))
+}
+
+/// The item of a plugin's `button`, `run` with its plugin and id.
+pub(super) fn plugin_item(
+	button: &PaneButton,
+	run: impl Fn(&mut Tern, &str, &str) + 'static,
+) -> MenuItem {
+	let icon = tern_surface::icons::named(&button.icon).unwrap_or(Icon::Puzzle);
+	let act = Rc::new((button.plugin.clone(), button.id.clone(), run));
+	MenuItem::new(&button.title)
+		.lead(icon)
+		.on_click(move |doc| {
+			let act = Rc::clone(&act);
+			super::defer(doc, move |app| {
+				let (plugin, id, run) = &*act;
+				run(app, plugin, id);
+			});
+		})
 }
 
 /// `command`'s chord for a menu row's trailing slot: the palette's keycaps

@@ -2015,6 +2015,85 @@ export type GitEntryDef<Info> = {
 	run: (info: Info, cx: WindowCx) -> (),
 }
 
+--- A Markdown block's type.
+export type MarkdownBlockType =
+	"heading" | "paragraph" | "list" | "list_item" | "quote" | "callout" | "details" | "tabs" | "columns"
+	| "cards" | "steps" | "stats" | "tree" | "pane" | "title" | "code" | "table" | "math" | "mermaid" | "html"
+	| "rule" | "front_matter"
+
+--- One block of a `MarkdownSelection`, whole even where only some of its text is selected.
+export type MarkdownBlock = {
+	--- Its type.
+	type: MarkdownBlockType,
+	--- Its first byte in the document, from 0.
+	from: number,
+	--- The byte after its last.
+	to: number,
+	--- Its source, fences and markers included.
+	text: string,
+	--- A heading's level, 1 to 6.
+	level: number?,
+	--- A fence's language, its info string's first word; `"yaml"` for front matter.
+	language: string?,
+	--- What a `code` or `front_matter` block holds, without its fences.
+	code: string?,
+}
+
+--- Window only: what a Markdown file's context menu was opened on, as a `tern.markdown.item` handler sees it. Plain
+--- data: keep it for a later callback and hand it to `cx.docs:replace`.
+export type MarkdownSelection = {
+	--- The file block's pane id, absent in Quick Look.
+	pane: number?,
+	--- The file's host name.
+	host: string,
+	--- The file's path, absolute on its host.
+	path: string,
+	--- The text version the offsets count in.
+	revision: number,
+	--- The view the menu opened in.
+	mode: "rendered" | "source",
+	--- The document takes no edits.
+	read_only: boolean,
+	--- `block` or `blocks` for whole blocks (selected, or the one under the menu when nothing is), else `text`.
+	kind: "text" | "block" | "blocks",
+	--- The first byte, from 0.
+	from: number,
+	--- The byte after the last.
+	to: number,
+	--- The source there, unsaved changes included.
+	text: string,
+	--- The blocks it is or lies in, in order.
+	blocks: { MarkdownBlock },
+}
+
+--- Window only: what a menu must be about for a `tern.markdown.item` to show. Every field given must hold.
+export type MarkdownWhen = {
+	--- The selection's `kind` is one of these.
+	selection: { "text" | "block" | "blocks" }?,
+	--- Every block's `type` is one of these.
+	types: { MarkdownBlockType }?,
+	--- Every block has one of these `language`s (any case).
+	languages: { string }?,
+	--- The view is one of these.
+	mode: { "rendered" | "source" }?,
+	--- With `true`, only where the document takes edits.
+	editable: boolean?,
+}
+
+--- Window only: a Markdown context menu item for `tern.markdown.item`.
+export type MarkdownItemDef = {
+	--- Id within the plugin.
+	id: string,
+	--- Its label.
+	title: string,
+	--- Named icon (default and unknown: `puzzle`).
+	icon: string?,
+	--- When it shows (default: always).
+	when: MarkdownWhen?,
+	--- Runs on click.
+	run: (selection: MarkdownSelection, cx: WindowCx) -> (),
+}
+
 --- Window only: a palette command for `tern.command`.
 export type CommandDef = {
 	--- Id; the action name is `plugin.<plugin>.<id>`.
@@ -2508,6 +2587,9 @@ declare extern type DocsCx with
 	--- Replaces first/all literal matches, inserts before line, or appends before next same/higher heading.
 	--- Heading is its visible title; missing/duplicate headings and missing find text fail without edits.
 	function edit(self, path: string, spec: DocEdit): Awaitable<DocRange>
+	--- Requests one undoable replacement of the captured selection. Applied after the callback succeeds.
+	--- Reports an error without editing if the document closed, changed, or is read-only.
+	function replace(self, selection: MarkdownSelection, text: string): ()
 	--- Appends exact text at end; returns the affected inclusive line range.
 	function append(self, path: string, text: string): Awaitable<DocRange>
 	--- Saves an open buffer and waits for confirmation; closed existing files need no save.
@@ -3438,6 +3520,15 @@ declare tern: {
 		file_item: (def: GitEntryDef<GitFileInfo>) -> (),
 		--- Window only: adds an item to the context menu of the lines picked in a git block's or review's diff.
 		line_item: (def: GitEntryDef<GitLinesInfo>) -> (),
+	},
+
+	--- Window only: Markdown files.
+	markdown: {
+		--- Window only: adds an item to a Markdown file block's context menu, rendered or source, after Tern's own, where
+		--- `when` holds. Registering an `id` again replaces that item in place; all go when the plugin unloads. A click
+		--- runs hook `markdown.item <id>` (50 ms). Raises ``tern.markdown.item: bad id `<id>` `` and for an unknown
+		--- `when` field or value.
+		item: (def: MarkdownItemDef) -> (),
 	},
 
 	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.

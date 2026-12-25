@@ -340,6 +340,28 @@ tern.git.file_item({
 </div>
 ```
 
+## Markdown menu items
+
+`tern.markdown.item` adds an item to the context menu of Markdown files,
+rendered or source, after Tern's own. `when` says what the menu must be about:
+text, one block or several, block types, fence languages, the view, and
+whether the document takes edits. The handler gets the selected source with
+its blocks and byte offsets, and a `cx`. ⇧F10 or the menu key opens the menu
+from the keyboard. See [Window API](../reference/api-window.md#ternmarkdown).
+
+```lua
+tern.markdown.item({
+	id = "validate",
+	title = "Validate map data",
+	icon = "check",
+	when = { selection = { "block" }, languages = { "map/v2" } },
+	run = function(sel, cx)
+		local ok, err = pcall(tern.json.decode, sel.blocks[1].code)
+		cx:toast(if ok then "info" else "error", if ok then "Valid" else tostring(err))
+	end,
+})
+```
+
 ## Program icons
 
 Each tab shows an icon per pane for the program it runs: an app tile on

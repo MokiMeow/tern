@@ -69,7 +69,8 @@
 //! dragging
 //! past the text's edges scrolls, sideways too. ⌘ (PC: Ctrl) over a URL or
 //! path underlines it, ⌘-click opens it; the secondary button opens the
-//! menu. The pointer is the arrow over the gutter, the I-beam over the
+//! menu there, ⇧F10 or the menu key at the caret ([`opens_menu`]). The
+//! pointer is the arrow over the gutter, the I-beam over the
 //! text. Pinch changes the shared font size. Git changes: a press on a
 //! change's marker in the gutter shows or hides its old lines inline (the
 //! peek where the diff shows in the gutter only); the pointer over a change
@@ -88,7 +89,7 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 use stencil_macros::keymap;
-use stencil_ui::{KeyPress, Shortcut};
+use stencil_ui::{Code, Key, KeyPress, Shortcut};
 
 /// An editor chord ([`chord`]), named in a host's keymap by [`Chord::id`]
 /// (`add_next_occurrence`).
@@ -214,6 +215,20 @@ pub enum Chord {
 	/// ⇧⌥⌘].
 	#[key(keys = ["alt+shift+cmd+]"])]
 	UnfoldAll,
+}
+
+/// Whether `press` asks for the context menu of what has the keys: ⇧F10 or
+/// the keyboard's menu key.
+pub fn opens_menu(press: &KeyPress) -> bool {
+	let mods = press.mods;
+	if mods.primary || mods.secondary || mods.alt {
+		return false;
+	}
+	match press.key {
+		Key::F(10) => mods.shift,
+		Key::Other(Code::ContextMenu) => true,
+		_ => false,
+	}
 }
 
 /// The editor chord `press` presses under [`Chord::DEFAULTS`] (a key's

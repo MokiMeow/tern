@@ -24,7 +24,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use mlua::{Function, Lua, MultiValue, Table, Value};
+use mlua::{Function, Lua, LuaSerdeExt, MultiValue, Table, Value, serde::SerializeOptions};
 use stencil_git::{
 	model::{Operation, Working},
 	repo::RepoSession,
@@ -44,8 +44,8 @@ use tern_plugins::{
 
 use super::{
 	Command, Decision, EditorHover, Event, FilesInput, Formatters, GitInput, GitSpot, LinkRequest,
-	OpenRequest, PaneButton, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl,
-	WinInput, cx, ops::lua_id,
+	MarkdownInput, MarkdownItem, MarkdownWhen, OpenRequest, PaneButton, PaneInput, PluginKeys,
+	Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx, ops::lua_id,
 };
 use crate::{
 	reviews,
@@ -200,9 +200,11 @@ struct Contributions {
 #[derive(Default, PartialEq, Eq)]
 struct Buttons {
 	/// The Files pane's header.
-	files: Vec<PaneButton>,
+	files:    Vec<PaneButton>,
 	/// The git blocks', by [`GitSpot`].
-	git:   [Vec<PaneButton>; GitSpot::ALL.len()],
+	git:      [Vec<PaneButton>; GitSpot::ALL.len()],
+	/// The Markdown files' context menu's.
+	markdown: Vec<MarkdownItem>,
 }
 
 /// The chrome formatters' cached results, by input.
@@ -347,6 +349,8 @@ struct Handlers {
 	files:         Vec<ButtonDef>,
 	/// `tern.git` buttons and menu items, by [`GitSpot`].
 	git:           [Vec<ButtonDef>; GitSpot::ALL.len()],
+	/// `tern.markdown.item` menu items.
+	markdown:      Vec<MarkdownDef>,
 	/// `tern.on`: event name, handler.
 	events:        Vec<(String, Function)>,
 	/// Carly's documented exports.
@@ -410,7 +414,7 @@ struct WidgetViews {
 }
 
 /// A button or menu item on a built-in pane (`tern.files.button`,
-/// `tern.git`).
+/// `tern.git`, `tern.markdown.item`).
 struct ButtonDef {
 	/// Its id within the plugin.
 	id:    String,
@@ -420,6 +424,44 @@ struct ButtonDef {
 	icon:  String,
 	/// What a click runs.
 	run:   Function,
+}
+
+impl ButtonDef {
+	/// Reads `def`, passed to function `api` (its name in errors).
+	fn read(api: &str, def: &Table) -> mlua::Result<Self> {
+		let id: String = def.get("id")?;
+		if !valid_name(&id) {
+			return Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_window.button_bad_id_letters_digits",
+				api = api,
+				id = stencil_i18n::Arg::display(&id),
+			)));
+		}
+		let icon = def
+			.get::<Option<String>>("icon")?
+			.and_then(|i| tern_surface::icons::named(&i))
+			.map_or("puzzle", |i| i.name())
+			.to_owned();
+		Ok(Self { title: def.get("title")?, icon, run: def.get("run")?, id })
+	}
+
+	/// The button as plugin `plugin`'s.
+	fn button(&self, plugin: &str) -> PaneButton {
+		PaneButton {
+			plugin: plugin.to_owned(),
+			id:     self.id.clone(),
+			title:  self.title.clone(),
+			icon:   self.icon.clone(),
+		}
+	}
+}
+
+/// A `tern.markdown.item` menu item.
+struct MarkdownDef {
+	/// The item.
+	button: ButtonDef,
+	/// When it shows.
+	when:   MarkdownWhen,
 }
 
 impl Window {
@@ -453,6 +495,11 @@ impl Window {
 	/// plugin order.
 	pub fn git_entries(&self, spot: GitSpot) -> &[PaneButton] {
 		&self.contrib.buttons.git[spot as usize]
+	}
+
+	/// The plugins' items in a Markdown file's context menu, in plugin order.
+	pub fn markdown_items(&self) -> &[MarkdownItem] {
+		&self.contrib.buttons.markdown
 	}
 
 	/// Whether a plugin listens to `editor_hover` (file editors then report
@@ -718,16 +765,16 @@ impl Window {
 				}
 				commands.push(command);
 			}
-			let button = |b: &ButtonDef| PaneButton {
-				plugin: id.to_owned(),
-				id:     b.id.clone(),
-				title:  b.title.clone(),
-				icon:   b.icon.clone(),
-			};
+			let button = |b: &ButtonDef| b.button(id);
 			buttons.files.extend(h.files.iter().map(button));
 			for (all, own) in buttons.git.iter_mut().zip(&h.git) {
 				all.extend(own.iter().map(button));
 			}
+			buttons.markdown.extend(
+				h.markdown
+					.iter()
+					.map(|d| MarkdownItem { button: d.button.button(id), when: d.when.clone() }),
+			);
 			self.contrib.editor_hover |= h.events.iter().any(|(e, _)| e == "editor_hover");
 			self.contrib.formatters.tab |= h.tab_title.is_some();
 			self.contrib.formatters.window |= h.window_title.is_some();
@@ -1087,6 +1134,24 @@ fn install(
 	}
 	tern.set("git", git)?;
 
+	let markdown = lua.create_table()?;
+	let h = Rc::clone(handlers);
+	markdown.set(
+		"item",
+		lua.create_function(move |lua, def: Table| {
+			let when = match def.get::<Option<Table>>("when")? {
+				Some(when) => lua.from_value(Value::Table(when))?,
+				None => MarkdownWhen::default(),
+			};
+			let def = MarkdownDef { button: ButtonDef::read("tern.markdown.item", &def)?, when };
+			let mut h = h.borrow_mut();
+			put(&mut h.markdown, def, |d| &d.button.id);
+			h.changed = true;
+			Ok(())
+		})?,
+	)?;
+	tern.set("markdown", markdown)?;
+
 	let h = Rc::clone(handlers);
 	tern.set(
 		"css",
@@ -1132,29 +1197,20 @@ fn button_fn(
 ) -> mlua::Result<Function> {
 	let (h, api) = (Rc::clone(handlers), api.into());
 	lua.create_function(move |_, def: Table| {
-		let id: String = def.get("id")?;
-		if !valid_name(&id) {
-			return Err(mlua::Error::runtime(stencil_i18n::tr!(
-				"cli.plugins_window.button_bad_id_letters_digits",
-				api = api.as_str(),
-				id = stencil_i18n::Arg::display(&id),
-			)));
-		}
-		let icon = def
-			.get::<Option<String>>("icon")?
-			.and_then(|i| tern_surface::icons::named(&i))
-			.map_or("puzzle", |i| i.name())
-			.to_owned();
-		let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
+		let button = ButtonDef::read(&api, &def)?;
 		let mut h = h.borrow_mut();
-		let buttons = list(&mut h);
-		match buttons.iter_mut().find(|b| b.id == button.id) {
-			Some(old) => *old = button,
-			None => buttons.push(button),
-		}
+		put(list(&mut h), button, |b| &b.id);
 		h.changed = true;
 		Ok(())
 	})
+}
+
+/// Puts `new` in place of `list`'s entry of the same `id`, else at its end.
+fn put<T>(list: &mut Vec<T>, new: T, id: impl Fn(&T) -> &str) {
+	match list.iter_mut().find(|old| id(old) == id(&new)) {
+		Some(old) => *old = new,
+		None => list.push(new),
+	}
 }
 
 /// Whether `name` is a command id or sheet name: ASCII letters, digits,
@@ -1447,6 +1503,9 @@ fn handlers(p: &WindowPlugin, name: &str) -> Vec<Function> {
 /// Runs plugin `p`'s `unload` handlers: a reload replaces it, or it was
 /// turned off.
 fn unload(p: &WindowPlugin, app: &mut Tern) {
+	if !p.handlers.borrow().markdown.is_empty() {
+		crate::view::menus::close_markdown_actions(app);
+	}
 	for func in &handlers(p, "unload") {
 		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
 	}
@@ -2124,7 +2183,7 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 pub fn files_button(app: &mut Tern, plugin: &str, id: &str, files: &FilesInput) -> bool {
 	let hook =
 		stencil_i18n::tr!("cli.plugins_window.files_button", id = stencil_i18n::Arg::display(&id));
-	press(app, plugin, id, &hook, |h| &h.files, |lua| files_table(lua, files))
+	press(app, plugin, &hook, |h| h.files.iter().find(|b| b.id == id), |lua| files_table(lua, files))
 }
 
 /// Runs plugin `plugin`'s button or menu item `id` at `spot` of the git
@@ -2132,27 +2191,43 @@ pub fn files_button(app: &mut Tern, plugin: &str, id: &str, files: &FilesInput) 
 /// False when no loaded plugin has it.
 pub fn git_entry(app: &mut Tern, spot: GitSpot, plugin: &str, id: &str, git: &GitInput) -> bool {
 	let hook = format!("git.{} {id}", spot.name());
-	press(app, plugin, id, &hook, |h| &h.git[spot as usize], |lua| git_table(lua, git))
+	press(
+		app,
+		plugin,
+		&hook,
+		|h| h.git[spot as usize].iter().find(|b| b.id == id),
+		|lua| git_table(lua, git),
+	)
 }
 
-/// Runs button `id` of plugin `plugin`'s `list` as `hook`, with the table
+/// Runs plugin `plugin`'s Markdown menu item `id` (`tern.markdown.item`)
+/// with what the menu was about as `selection` and a fresh `cx`. False when
+/// no loaded plugin has it.
+pub fn markdown_item(app: &mut Tern, plugin: &str, id: &str, selection: &MarkdownInput) -> bool {
+	let hook = format!("markdown.item {id}");
+	press(
+		app,
+		plugin,
+		&hook,
+		|h| h.markdown.iter().map(|d| &d.button).find(|b| b.id == id),
+		|lua| markdown_table(lua, selection),
+	)
+}
+
+/// Runs `find`'s button of plugin `plugin` as `hook`, with the table
 /// `input` builds and a fresh `cx`. False when no loaded plugin has it.
 fn press(
 	app: &mut Tern,
 	plugin: &str,
-	id: &str,
 	hook: &str,
-	list: impl Fn(&Handlers) -> &Vec<ButtonDef>,
+	find: impl FnOnce(&Handlers) -> Option<&ButtonDef>,
 	input: impl Fn(&Lua) -> mlua::Result<Table>,
 ) -> bool {
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
 			return false;
 		};
-		let func = list(&p.handlers.borrow())
-			.iter()
-			.find(|b| b.id == id)
-			.map(|b| b.run.clone());
+		let func = find(&p.handlers.borrow()).map(|b| b.run.clone());
 		let Some(func) = func else {
 			return false;
 		};
@@ -2160,6 +2235,16 @@ fn press(
 		invoke(p, app, hook, CALL, &func, args, |_| Ok(()));
 		true
 	})
+}
+
+/// What a Markdown menu is about, as an item's handler sees it.
+fn markdown_table(lua: &Lua, input: &MarkdownInput) -> mlua::Result<Table> {
+	let options = SerializeOptions::new().serialize_none_to_null(false);
+	let Value::Table(t) = lua.to_value_with(input, options)? else {
+		unreachable!("a struct serializes to a table");
+	};
+	t.set("pane", input.pane.map(lua_id))?;
+	Ok(t)
 }
 
 /// The Files pane as a `tern.files.button` handler sees it.
@@ -2992,6 +3077,9 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 /// `app`'s only window plugin (tests elsewhere in the crate).
 #[cfg(test)]
 pub fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) {
+	for old in std::mem::take(&mut app.plugins.registry.plugins) {
+		unload(&old, app);
+	}
 	std::fs::write(dir.join("window.luau"), entry).expect("entry");
 	let package = Package {
 		dir: dir.to_path_buf(),

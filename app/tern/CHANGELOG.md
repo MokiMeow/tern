@@ -13,6 +13,14 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Shift+F10 and the menu key open the context menu at the caret in file editors and rendered Markdown
+
+#### Plugins
+
+- **Markdown actions**: `tern.markdown.item` adds items to a Markdown file's context menu for selected text or blocks, and `cx.docs:replace` puts text in their place
+
 ## 1.0.4
 
 ### Added
