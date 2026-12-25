@@ -426,6 +426,9 @@ fn bson_bad_input() {
 		doc(&[(0x02, "s", [i32::MAX.to_le_bytes().to_vec(), b"x\0".to_vec()].concat())]),
 		doc(&[(0x08, "b", vec![2])]),
 		doc(&[(0x05, "b", [i32::MAX.to_le_bytes().to_vec(), vec![0]].concat())]),
+		// Cut off after an empty binary value's length, before its subtype.
+		b"\x64\x00\x00\x00\x05\x00\x00\x00\x00\x00".to_vec(),
+		doc(&[(0x05, "b", vec![0; 4])]),
 		b"\x04\x00\x00\x00".to_vec(),
 		b"\x05\x00".to_vec(),
 		b"\x06\x00\x00\x00\x00\x00".to_vec(),
